@@ -54,6 +54,10 @@ const ACK_STYLES: { label: string; value: GeneralSettings["ack_style"] }[] = [
   { label: "Chime", value: "chime" },
   { label: "Nothing", value: "none" },
 ];
+const IP_VERSIONS: { label: string; value: GeneralSettings["ip_version"] }[] = [
+  { label: "Automatic", value: "auto" },
+  { label: "IPv4 only", value: "ipv4" },
+];
 const MUSIC_PLATFORMS: { label: string; value: GeneralSettings["preferred_music_platform"] }[] = [
   { label: "Automatic", value: "auto" },
   { label: "Spotify", value: "spotify" },
@@ -310,6 +314,12 @@ function AudioPanel({ part, onHelp }: { part: "general" | "audio"; onHelp: (topi
         <SettingsSection title="Music" hint="Where “play …” and “queue …” go.">
           <Row title="Preferred music app" hint="Used when you don’t name an app. Saying “on Apple Music” still wins.">
             {(id) => <Segmented labelId={id} options={MUSIC_PLATFORMS} value={s.preferred_music_platform} onChange={(x) => form.set({ preferred_music_platform: x })} />}
+          </Row>
+        </SettingsSection>
+
+        <SettingsSection title="Network" hint="For slow Spotify or AI replies.">
+          <Row title="Internet connections" hint="Automatic skips IPv6 only when it isn’t working on your network. “IPv4 only” always skips it. Only ekko is affected, not your other apps.">
+            {(id) => <Segmented labelId={id} options={IP_VERSIONS} value={s.ip_version} onChange={(x) => form.set({ ip_version: x })} />}
           </Row>
         </SettingsSection>
 

@@ -48,7 +48,7 @@ function HotkeysPanel() {
           );
         })}
       </ul>
-      <p className="panel__empty">Manual wake and Hard stop are fixed. Hold to talk can be turned on and rebound under General &amp; Voice.</p>
+      <p className="panel__empty">Manual wake and Hard stop are fixed. Hold to talk can be turned on and rebound under Audio &amp; Voice.</p>
     </div>
   );
 }

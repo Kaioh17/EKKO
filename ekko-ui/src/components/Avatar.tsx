@@ -4,6 +4,7 @@ import { getCurrentWindow, LogicalSize, PhysicalPosition, primaryMonitor } from 
 import { subscribe } from "../api/socket";
 import { acceptResearch, sendWake, type ProgressStep, type ResearchOffer } from "../api/client";
 import { useCountdown } from "./useCountdown";
+import { useAppTheme } from "./useAppTheme";
 import { ProgressSteps, useSteps } from "./ProgressSteps";
 
 // The listener's state names -> the design's.
@@ -17,10 +18,13 @@ const NOISE_FLOOR = 0.03; // ambient mic noise reads as silence -> bars stay fla
 const barScale = (level: number, i: number) =>
   Math.max(0.1, Math.min(1, Math.max(0, level - NOISE_FLOOR) * 1.6 * PROFILE[i % PROFILE.length]));
 const HIDE_AFTER_IDLE_MS = 1500;
-const MARGIN = 20;
-const TASKBAR = 48;
+// The report popup (Sandbox.tsx) reads these to stay clear of this window.
+export const AVATAR_W = 380;
+export const MARGIN = 20;
+export const TASKBAR = 48;
 
 export default function Avatar() {
+  useAppTheme();
   const [state, setState] = useState("idle");
   const [level, setLevel] = useState(0); // mic level 0-1, listening only
   const [answerInfo, setAnswerInfo] = useState<{ domain: string; model: string } | null>(null);
@@ -89,7 +93,7 @@ export default function Avatar() {
     const t = window.setTimeout(async () => {
       if (cancelled) return;
       if (!active) return void win.hide();
-      const w = 380, h = 300; // room for the transcript + the progress list
+      const w = AVATAR_W, h = 300; // room for the transcript + the progress list
       await win.setSize(new LogicalSize(w, h));
       const mon = await primaryMonitor();
       if (mon) {

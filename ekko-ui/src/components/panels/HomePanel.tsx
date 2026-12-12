@@ -7,6 +7,7 @@ import {
 } from "../../api/client";
 import type { Section } from "../Sidebar";
 import HoldToTalkTip from "./HoldToTalkTip";
+import NetworkTip from "./NetworkTip";
 
 const SUGGESTIONS = ["Summarise my unread email", "Why is my laptop slow?", "How much did I spend this week?"];
 const hhmm = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -62,6 +63,7 @@ export default function HomePanel({ onNavigate, onAsk }: { onNavigate: (s: Secti
 
   return (
     <div className="dash">
+      <NetworkTip onNavigate={onNavigate} />
       <HoldToTalkTip onNavigate={onNavigate} />
       <div className="hm">
         <div className="hm__top">

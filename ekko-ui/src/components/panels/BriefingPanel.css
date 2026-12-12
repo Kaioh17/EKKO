@@ -64,6 +64,15 @@
 .bf-tag button:focus-visible { outline: 2px solid var(--focus); }
 .bf-tags__add { display: inline-flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; background: none; color: var(--color-text-muted); font: 500 14px var(--font-sans); cursor: pointer; }
 .bf-tags__add:hover { color: var(--color-text); }
+.bf-search { position: relative; }
+.bf-search .bf-tags__input { width: 240px; }
+.bf-search__list { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; width: min(420px, 70vw); max-height: 280px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: 0 6px 14px rgba(0,0,0,.18); }
+.bf-search__list li { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: var(--radius-sm); font: 400 14px var(--font-sans); cursor: pointer; }
+.bf-search__list li[aria-selected="true"] { background: var(--color-selected-bg); }
+.bf-search__list b { font-weight: 500; }
+.bf-search__list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bf-search__list small { font-size: 12px; color: var(--color-text-muted); white-space: nowrap; }
+.bf-search__list .bf-search__empty { display: block; color: var(--color-text-muted); cursor: default; }
 .bf-tags__input { width: 170px; padding: 4px 2px; border: 0; border-bottom: 2px solid var(--focus); background: transparent; color: var(--color-text); font: 400 14px var(--font-sans); outline: none; }
 
 /* mock "add more" */
@@ -98,10 +107,19 @@
 .bfa { display: flex; flex-direction: column; width: 100%; min-width: 0; }
 .bfa__back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin-bottom: 20px; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: 500 13px var(--font-sans); cursor: pointer; }
 .bfa__back:hover { color: var(--color-text); }
-.bfa__tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--color-border); }
-.bfa__tabs button { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--color-text-muted); font: 500 14px var(--font-sans); cursor: pointer; }
-.bfa__tabs button:hover { color: var(--color-text); }
-.bfa__tabs button.is-on { color: var(--color-text); border-bottom-color: var(--focus); }
+.bfa__names { display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: 100%; }
+.bfa__names label { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; align-items: center; }
+.bfa__names label span { font: 500 13px var(--font-mono); overflow: hidden; text-overflow: ellipsis; }
+.sov .srow__control .bfa__names .panel__input { min-width: 0; width: 100%; }
+.bfa__tabs { position: relative; margin-bottom: 4px; border-bottom: 1px solid var(--color-border); }
+.bfa__strip { display: flex; gap: 4px; margin-bottom: -1px; overflow-x: auto; scrollbar-width: none; }
+.bfa__strip button { flex-shrink: 0; white-space: nowrap; outline-offset: -2px; display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--color-text-muted); font: 500 14px var(--font-sans); cursor: pointer; }
+.bfa__strip button:hover { color: var(--color-text); }
+.bfa__strip button.is-on { color: var(--color-text); border-bottom-color: var(--focus); }
+.bfa__arrow { position: absolute; top: 0; bottom: 1px; z-index: 1; display: flex; align-items: center; width: 32px; padding: 0; border: 0; background: var(--color-bg-sidebar); color: var(--color-text-muted); cursor: pointer; }
+.bfa__arrow:hover { color: var(--color-text); }
+.bfa__arrow--left { left: 0; justify-content: flex-start; }
+.bfa__arrow--right { right: 0; justify-content: flex-end; }
 .sov .bfa__tabs + .sset__section { margin-top: 28px; }
 
 /* deep-link landing: the row glows, then fades */
@@ -113,3 +131,4 @@
 @media (prefers-reduced-motion: reduce) { [data-row].is-flash { animation-duration: .01s; } }
 
 @media (max-width: 1000px) { .bf__body--two { grid-template-columns: minmax(0, 1fr); } }
+.bf-chips.is-off, .srow.is-off .srow__title, .srow.is-off .srow__hint, .srow.is-off .srow__control { opacity: 0.45; }

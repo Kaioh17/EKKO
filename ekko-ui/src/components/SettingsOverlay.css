@@ -65,9 +65,24 @@
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 20px;
+  overflow-y: auto;
   border-right: 1px solid var(--color-border);
   background: var(--color-bg-sidebar);
+}
+
+.sov__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sov__group-title {
+  padding: 0 12px 4px;
+  color: var(--color-text-muted);
+  font: 500 12px var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .sov__nav button {
