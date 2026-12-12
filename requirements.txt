@@ -31,3 +31,4 @@ anthropic
 openai
 mcp  # backend/mcp: Spotify and other MCP tool servers
 keyring  # optional OAuth token store (OS keychain)
+yfinance  # stock prices and ticker search (daily briefing, backend/routers/briefing.py)
