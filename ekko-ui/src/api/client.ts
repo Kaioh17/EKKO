@@ -323,6 +323,7 @@ export interface GeneralSettings {
   push_to_talk: boolean;
   push_to_talk_hotkey: string; // in the keyboard package's spelling: "ctrl+alt+space"
   ack_style: "speech" | "chime" | "none";
+  ack_phrase: string;
   preferred_music_platform: "auto" | "spotify" | "apple_music";
   ip_version: "auto" | "ipv4";
   stt_engine: "auto" | "whisper" | "parakeet";

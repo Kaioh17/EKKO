@@ -19,6 +19,8 @@ import datetime
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 from llm_fallback.brain.outcome import FallbackOutcome
@@ -30,6 +32,12 @@ if str(_REPO_ROOT) not in sys.path:
 from paths import data  # noqa: E402
 
 LOGS_ROOT = data("llm_fallback", "logs")
+
+# The briefing makes several model calls at once, and each one reads, adds to
+# and rewrites the same summary: without this they overwrite each other, and a
+# half-written file reads as "nothing spent yet", which the spend cap believes.
+# ponytail: threads only. Two processes can still lose one update; a lock file if that ever matters.
+_summary_lock = threading.RLock()
 
 
 def log_path_for(provider: str) -> Path:
@@ -112,12 +120,23 @@ def load_usage_summary(summary_path: str | Path) -> dict:
     reason to start counting again, not a reason to crash the caller.
     """
     summary_path = Path(summary_path)
-    if not summary_path.exists():
-        return _empty_usage_summary()
     try:
-        return json.loads(summary_path.read_text(encoding="utf-8"))
+        with _summary_lock:
+            return json.loads(summary_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return _empty_usage_summary()
+
+
+def _replace(path: Path, text: str) -> None:
+    """Swap in the new contents whole, so another process never reads half a file."""
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for _ in range(20):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows: another process has it open this instant
+            time.sleep(0.01)
+    os.replace(tmp, path)
 
 
 def _sum_into(totals: dict, values: dict) -> None:
@@ -137,19 +156,20 @@ def update_usage_summary(
     called from log_call() for every call regardless of outcome.
     """
     summary_path = Path(summary_path)
-    summary = load_usage_summary(summary_path)
-    summary.setdefault("usage_totals", {})
-    summary.setdefault("extras_totals", {})
-    summary["total_calls"] += 1
-    summary["total_latency_seconds"] = round(
-        summary.get("total_latency_seconds", 0.0) + (latency_seconds or 0.0), 3
-    )
-    _sum_into(summary["usage_totals"], usage)
-    _sum_into(summary["extras_totals"], extras)
-    if summary["first_call"] is None:
-        summary["first_call"] = timestamp
-    summary["last_call"] = timestamp
+    with _summary_lock:
+        summary = load_usage_summary(summary_path)
+        summary.setdefault("usage_totals", {})
+        summary.setdefault("extras_totals", {})
+        summary["total_calls"] += 1
+        summary["total_latency_seconds"] = round(
+            summary.get("total_latency_seconds", 0.0) + (latency_seconds or 0.0), 3
+        )
+        _sum_into(summary["usage_totals"], usage)
+        _sum_into(summary["extras_totals"], extras)
+        if summary["first_call"] is None:
+            summary["first_call"] = timestamp
+        summary["last_call"] = timestamp
 
-    os.makedirs(summary_path.parent, exist_ok=True)
-    summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        os.makedirs(summary_path.parent, exist_ok=True)
+        _replace(summary_path, json.dumps(summary, indent=2))
     return summary

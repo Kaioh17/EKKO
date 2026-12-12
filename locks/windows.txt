@@ -1369,7 +1369,9 @@ psutil==7.2.2 \
     --hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
     --hash=sha256:eed63d3b4d62449571547b60578c5b2c4bcccc5387148db46e0c2313dad0ee00 \
     --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8
-    # via pycaw
+    # via
+    #   -r requirements.txt
+    #   pycaw
 pycaw==20260927 \
     --hash=sha256:3a833ace1a76d0cee134366366d64c56ea9552ebc6f572580e4299ad552743f6 \
     --hash=sha256:d5b162a87536956af8dfa0fc53b1c77870a30706445ffd7f92a2ed184f65ddf4

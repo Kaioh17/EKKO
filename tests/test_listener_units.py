@@ -39,6 +39,14 @@ def test_speech_ack_says_the_generic_line(monkeypatch):
     assert said == [("VOICE", "generic_ack")]
 
 
+def test_speech_ack_says_your_own_greeting_when_set(monkeypatch):
+    said = []
+    monkeypatch.setattr(vl, "_say", lambda *a, **k: said.append(k["text_override"]))
+    for phrase in ("Yes, boss?", "  "):
+        vl._ack("speech", "VOICE", vl.MicGate(0.3), FakeVad(), queue.Queue(), loaded_preroll(), phrase=phrase)
+    assert said == ["Yes, boss?", None]  # blank falls back to the built-in lines
+
+
 def test_chime_ack_plays_gated_then_drains_and_resets(monkeypatch):
     gate, vad, q = vl.MicGate(0.0), FakeVad(), queue.Queue()
     q.put("stale block")

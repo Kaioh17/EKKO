@@ -44,10 +44,13 @@ Usage:
 
 import argparse
 import contextlib
+import json
 import os
+import queue
 import random
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -363,7 +366,7 @@ def load_voice(model_path: str | Path = DEFAULT_MODEL_PATH) -> PiperVoice | Open
 # eventually calls speak() below, but not always from the same process:
 # listener/vad_listener.py calls it in-process, while scripts/
 # daily_briefing.py (and anything else launched as a detached window)
-# shells out to `python feedback/speech.py --text ...` as a separate
+# runs `python feedback/speech.py --lines` (or --text ...) as a separate
 # process instead. Two sounddevice streams from two different processes
 # have no idea about each other -- nothing before this lock existed
 # stopped both from calling sd.play() at once and coming out of the
@@ -460,7 +463,7 @@ def _stream_latency(stream) -> float:
         return 0.0
 
 
-def _play_openai_stream(voice: OpenAIVoice, text: str) -> float:
+def _play_openai_stream(voice: OpenAIVoice, text: str, on_start=None) -> float:
     """Play OpenAI PCM as it streams in. Returns the end-of-playback
     monotonic time, or 0.0 if nothing was played.
 
@@ -495,6 +498,8 @@ def _play_openai_stream(voice: OpenAIVoice, text: str) -> float:
         # Same cold-start fix as speak()'s latency="high": a little
         # silence first so the device is flowing before real audio.
         opened.write(np.zeros(int(OpenAIVoice.SAMPLE_RATE * 0.15), dtype=np.int16))
+        if on_start:
+            on_start()
         return opened
 
     with _playback_lock():
@@ -528,8 +533,57 @@ def _play_openai_stream(voice: OpenAIVoice, text: str) -> float:
     return time.monotonic() + output_latency
 
 
-def speak(voice: PiperVoice | OpenAIVoice, text: str) -> float:
-    """Synthesize `text` with an already-loaded Piper voice and play
+def synthesize(voice: PiperVoice, text: str):
+    """(samples, sample rate) for `text`, ready for play(); None (after
+    printing a warning) if Piper produced nothing. Piper only: the OpenAI
+    voice streams, see _play_openai_stream()."""
+    chunks = list(voice.synthesize(text))
+    if not chunks:
+        print(f"[speech] Piper produced no audio for {text!r}")
+        return None
+    # Concatenate rather than play chunk-by-chunk: sequential
+    # play()/wait() calls per chunk introduce an audible gap
+    # between them, one buffer plays cleanly. audio_int16_array is
+    # AudioChunk's own numpy view of the samples (cached on first
+    # access), no need to reparse audio_int16_bytes ourselves.
+    audio = np.concatenate([c.audio_int16_array for c in chunks])
+    channels = chunks[0].sample_channels
+    if channels > 1:
+        audio = audio.reshape(-1, channels)
+    return audio, chunks[0].sample_rate
+
+
+def play(audio, sample_rate: int, on_start=None) -> float:
+    """Play synthesized samples and return when they end, as speak() does."""
+    # "high" latency, same reasoning as the input stream's own
+    # latency="high" in listener/vad_listener.py: sd.play() opens a
+    # fresh output stream every call, and the default (low) latency
+    # gives PortAudio/WASAPI no headroom to actually get the device
+    # flowing before it starts feeding samples. With no buffer, that
+    # cold start ate the first syllable of every single utterance,
+    # not intermittently -- there's no warm stream sitting around
+    # between calls to hide it.
+    # Locked for the same reason the module comment above
+    # _SPEECH_LOCK_PATH gives: two different processes can both reach
+    # this line at once (the listener speaking a SPEAK: confirmation,
+    # the briefing's own speech.py process), and sounddevice has no
+    # cross-process notion of "someone's already using the output
+    # device." Synthesis already happened outside the lock, only the
+    # audible part is serialized.
+    with _playback_lock():
+        if on_start:
+            on_start()
+        sd.play(audio, sample_rate, latency="high")
+        # Read the latency off the stream play() just opened, while
+        # it's still the active one, wait() may have closed it by the
+        # time we come back.
+        output_latency = _stream_latency(sd.get_stream())
+        sd.wait()
+    return time.monotonic() + output_latency
+
+
+def speak(voice: PiperVoice | OpenAIVoice, text: str, on_start=None) -> float:
+    """Synthesize `text` with an already-loaded voice and play
     it immediately via sounddevice. No file is written to disk at any
     point, the audio exists only in memory for the duration of
     playback.
@@ -546,50 +600,51 @@ def speak(voice: PiperVoice | OpenAIVoice, text: str) -> float:
     few hundred ms, and the room keeps ringing after that. Anything that
     needs to know when the sound is genuinely gone (see listener/'s
     MicGate) can only get it from here, where the stream is in scope.
+
+    `on_start()` is called as the audio starts, after synthesis and any
+    wait for another process to stop talking.
     """
     try:
         if isinstance(voice, OpenAIVoice):
-            return _play_openai_stream(voice, text)
-        chunks = list(voice.synthesize(text))
-        if not chunks:
-            print(f"[speech] Piper produced no audio for {text!r}")
-            return 0.0
-        # Concatenate rather than play chunk-by-chunk: sequential
-        # play()/wait() calls per chunk introduce an audible gap
-        # between them, one buffer plays cleanly. audio_int16_array is
-        # AudioChunk's own numpy view of the samples (cached on first
-        # access), no need to reparse audio_int16_bytes ourselves.
-        audio = np.concatenate([c.audio_int16_array for c in chunks])
-        sample_rate = chunks[0].sample_rate
-        channels = chunks[0].sample_channels
-        if channels > 1:
-            audio = audio.reshape(-1, channels)
-        # "high" latency, same reasoning as the input stream's own
-        # latency="high" in listener/vad_listener.py: sd.play() opens a
-        # fresh output stream every call, and the default (low) latency
-        # gives PortAudio/WASAPI no headroom to actually get the device
-        # flowing before it starts feeding samples. With no buffer, that
-        # cold start ate the first syllable of every single utterance,
-        # not intermittently -- there's no warm stream sitting around
-        # between calls to hide it.
-        # Locked for the same reason the module comment above
-        # _SPEECH_LOCK_PATH gives: two different processes can both reach
-        # this line at once (the listener speaking a SPEAK: confirmation,
-        # a detached window's own feedback/speech.py --text call), and
-        # sounddevice has no cross-process notion of "someone's already
-        # using the output device." Synthesis above already happened
-        # outside the lock, only the audible part is serialized.
-        with _playback_lock():
-            sd.play(audio, sample_rate, latency="high")
-            # Read the latency off the stream play() just opened, while
-            # it's still the active one, wait() may have closed it by the
-            # time we come back.
-            output_latency = _stream_latency(sd.get_stream())
-            sd.wait()
+            return _play_openai_stream(voice, text, on_start)
+        made = synthesize(voice, text)
+        return play(*made, on_start) if made else 0.0
     except Exception as exc:
         print(f"[speech] synthesis/playback failed: {exc}")
         return 0.0
-    return time.monotonic() + output_latency
+
+
+def speak_lines(voice: PiperVoice | OpenAIVoice, lines) -> None:
+    """Speak one utterance per line (JSON strings) until `lines` ends,
+    synthesizing the next one while the current one plays, so nothing but
+    the voice itself separates them. Prints READY, then one
+    `AUDIO {"start", "end"}` per line, start null if it wasn't heard.
+    scripts/daily_briefing.py keeps one of these open for a whole briefing."""
+    ready: queue.Queue = queue.Queue()
+
+    def read() -> None:
+        for line in lines:
+            text = json.loads(line)
+            try:  # the OpenAI voice streams, so there is nothing to make ahead
+                ready.put(text if isinstance(voice, OpenAIVoice) else synthesize(voice, text))
+            except Exception as exc:
+                print(f"[speech] synthesis failed: {exc}", flush=True)
+                ready.put(None)
+        ready.put(StopIteration)
+
+    print("READY", flush=True)
+    threading.Thread(target=read, daemon=True).start()
+    while (item := ready.get()) is not StopIteration:
+        began: list[float] = []
+        started = lambda began=began: began.append(time.time())  # noqa: E731
+        try:
+            if isinstance(item, str):
+                speak(voice, item, started)
+            elif item:
+                play(*item, started)
+        except Exception as exc:
+            print(f"[speech] playback failed: {exc}", flush=True)
+        print("AUDIO " + json.dumps({"start": began[0] if began else None, "end": time.time()}), flush=True)
 
 
 CHIME_RATE = 22050  # what Piper plays at, so the output device is known to take it
@@ -756,6 +811,11 @@ if __name__ == "__main__":
         metavar="TEXT",
         help="Speak arbitrary text directly, not limited to RESPONSES.",
     )
+    parser.add_argument(
+        "--lines",
+        action="store_true",
+        help="Keep the voice loaded and speak each line of stdin (a JSON string), in order.",
+    )
     args = parser.parse_args()
 
     if args.list:
@@ -777,6 +837,8 @@ if __name__ == "__main__":
         text_to_speak = render(args.key, intent=args.intent, slots=slots)
     elif args.text:
         text_to_speak = args.text
+    elif args.lines:
+        text_to_speak = None
     else:
         parser.print_help()
         sys.exit(0)
@@ -789,5 +851,7 @@ if __name__ == "__main__":
 
     # speak() returns a monotonic timestamp (always truthy) on success and
     # 0.0 on failure, so this stays a plain success check.
-    if not speak(loaded_voice, text_to_speak):
+    if args.lines:
+        speak_lines(loaded_voice, sys.stdin)
+    elif not speak(loaded_voice, text_to_speak):
         sys.exit(1)

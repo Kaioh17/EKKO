@@ -285,6 +285,7 @@ These live in the app under **General & Voice** and are stored in the settings d
 | `active_window_s` | 10 | Seconds to wait for a request after the wake word, and after each reply |
 | `feedback_tail_ms` | 300 | Quiet time after ekko speaks, so it doesn't hear its own voice |
 | `ack_style` | `speech` | After the wake word: `speech`, `chime` or `none` |
+| `ack_phrase` | empty | What `speech` says after the wake word, up to 200 characters. Empty uses the built-in greetings |
 | `preferred_music_platform` | `auto` | Where "play ..." and "queue ..." go when no app is named: `auto`, `spotify` or `apple_music` |
 | `ip_version` | `auto` | `auto` skips IPv6 only when a check finds it broken; `ipv4` always skips it. Only ekko's connections change |
 | `min_command_ms` | 300 | Shortest request. Briefer sounds are clicks or bumps |

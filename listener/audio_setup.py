@@ -36,6 +36,7 @@ def settings_defaults() -> dict:
         "push_to_talk": g.push_to_talk,
         "push_to_talk_hotkey": g.push_to_talk_hotkey,
         "ack_style": g.ack_style,
+        "ack_phrase": g.ack_phrase,
         "no_save": g.no_save,
         "no_verify": g.no_verify,
         "no_transcribe": g.no_transcribe,

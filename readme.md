@@ -1,13 +1,23 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/ekko-mark-dark.png">
+  <img src="docs/ekko-mark-light.png" alt="The ekko logo" width="120">
+</picture>
+
 # ekko
 
 [![CI](https://github.com/Kaioh17/EKKO/actions/workflows/ci.yml/badge.svg)](https://github.com/Kaioh17/EKKO/actions/workflows/ci.yml)
 ![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
-<img src="ekko-app-homr.png" alt="The ekko home screen" width="800">
-<img src="listening_state.png" alt="The ekko home screen" width="800">
+<!-- <img src="ekko-app-homr.png" alt="The ekko home screen" width="800"> -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/ekko-bubble-light.svg">
+  <img src="docs/ekko-bubble-dark.svg" alt="ekko's speech bubble moving through listening, thinking and speaking as it handles spoken requests" width="680">
+</picture>
+
 
 A local voice assistant with a desktop app.
 

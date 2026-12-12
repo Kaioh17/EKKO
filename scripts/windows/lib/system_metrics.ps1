@@ -33,7 +33,7 @@ $CpuPercentHigh     = 90
 $RamPercentHigh     = 90
 
 # The Briefing settings (ekko-ui) can override the thresholds above, which
-# system_diagnosis shares, and shape the briefing handler's spoken line. The
+# system_diagnosis shares, and word the briefing handler's opening line. The
 # backend mirrors them to <data dir>\backend\briefing_mirror.json (see
 # backend/routers/briefing.py) because the settings DB isn't cheap to open
 # from here. No file, or a bad one, means the defaults above.
@@ -189,48 +189,18 @@ function Open-ReportWindow {
     }
 }
 
-# Sibling to Open-ReportWindow above, not a variant of it: that function is
-# tied one-to-one to render_report.py's single job (render a metrics table
-# that was already fully computed by the time it's called). This one hands
-# off to scripts\daily_briefing.py, which does real work of its own after
-# launch (HTTP fetches, yfinance, an LLM call) rather than just rendering
-# what it's given -- a different enough job to earn its own function
-# instead of a flag bolted onto Open-ReportWindow. Same
-# pvenv-not-found/anything-else degrade-and-log posture
-# throughout: this is called after daily_briefing.ps1 has already written
-# its SPEAK: line, so a failure here must never surface as a failed
-# handler, only a log line.
-#
-# -Summary/-Metrics are the same system-health payload Open-ReportWindow
-# already builds (same JSON shape, same lowercase "summary"/"metrics"
-# keys) -- daily_briefing.py renders that System section immediately on
-# read, then fetches news/stocks itself and fills those sections in as
-# each resolves. Passing already-computed system data in rather than
-# having the Python side re-query it keeps "what counts as low battery"
-# defined in exactly one place (lib\system_metrics.ps1's thresholds
-# above), not duplicated in Python.
+# Starts scripts\daily_briefing.py, hidden. Not a variant of
+# Open-ReportWindow: that one renders numbers its caller already has, this
+# one hands over the whole job. Unlike there, a failure is thrown: the
+# briefing is all the caller does, so it must not be announced as coming.
 function Open-BriefingWindow {
-    param(
-        [string]$Summary,
-        [array]$Metrics
-    )
-    try {
-        # Three levels up from scripts\windows\lib, same as Open-ReportWindow above.
-        $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
-        $pythonExe = Join-Path $repoRoot 'pvenv\Scripts\python.exe'
-        $briefingScript = Join-Path $repoRoot 'scripts\daily_briefing.py'
-        if (-not (Test-Path $pythonExe) -or -not (Test-Path $briefingScript)) {
-            Write-Output "Briefing window: skipped (pvenv or daily_briefing.py not found)"
-            return
-        }
-
-        $payload = @{ summary = $Summary; metrics = $Metrics } | ConvertTo-Json -Depth 5 -Compress
-        $jsonPath = Join-Path $env:TEMP ("ekko_briefing_{0}.json" -f (Get-Date -Format 'yyyyMMddHHmmssfff'))
-        Set-Content -Path $jsonPath -Value $payload -Encoding utf8
-
-        Start-Process -FilePath $pythonExe -ArgumentList ('"' + $briefingScript + '" "' + $jsonPath + '"') -WindowStyle Hidden
-        Write-Output "Briefing window: sent to ekko-ui"
-    } catch {
-        Write-Output "Briefing window: failed to open ($_)"
+    # Three levels up from scripts\windows\lib, same as Open-ReportWindow above.
+    $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    $pythonExe = Join-Path $repoRoot 'pvenv\Scripts\python.exe'
+    $briefingScript = Join-Path $repoRoot 'scripts\daily_briefing.py'
+    if (-not (Test-Path $pythonExe) -or -not (Test-Path $briefingScript)) {
+        throw 'pvenv or daily_briefing.py not found'
     }
+    Start-Process -FilePath $pythonExe -ArgumentList ('"' + $briefingScript + '"') -WindowStyle Hidden
+    Write-Output 'Briefing: started'
 }

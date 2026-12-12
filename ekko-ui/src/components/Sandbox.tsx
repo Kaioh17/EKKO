@@ -128,7 +128,9 @@ export default function Sandbox() {
       const key = briefing ? "briefing" : String(nextId.current++);
       setSession((cur) => {
         if (briefing && cur?.key === "briefing") {
-          return { ...cur, blocks: [...cur.blocks.filter((b) => b.kind !== block.kind), block] };
+          // Cards arrive as they finish, and again when the reasons land: each keeps its place.
+          const blocks = [...cur.blocks.filter((b) => b.kind !== block.kind), block];
+          return { ...cur, blocks: blocks.sort((a, b) => (a.payload.order ?? 0) - (b.payload.order ?? 0)) };
         }
         return { key, title: briefing ? "Daily briefing" : block.title.replace(/^EKKO\s*—\s*/, ""), blocks: [block] };
       });
@@ -240,7 +242,7 @@ export default function Sandbox() {
 
   if (!session) return null;
   const status = writing ? `Writing ${session.blocks.length} of ${expected}…` : hover ? "Paused while hovering" : left === null ? "Up to date" : `Closes in ${left}s`;
-  const blocks = session.blocks; // arrival order is the order set in the Briefing settings
+  const blocks = session.blocks;
 
   return (
     <div className={`sb-frame`}>

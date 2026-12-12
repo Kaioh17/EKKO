@@ -394,6 +394,19 @@ function AudioPanel({ part, onHelp }: { part: "general" | "audio"; onHelp: (topi
         <Row title="After “Hey ekko”" hint="How ekko lets you know it’s listening. A chime or nothing gets you talking sooner than a spoken greeting.">
           {(id) => <Segmented labelId={id} options={ACK_STYLES} value={s.ack_style} onChange={(x) => form.set({ ack_style: x })} />}
         </Row>
+        {s.ack_style === "speech" && (
+          <Row title="Greeting" hint="What ekko says after “Hey ekko”. Leave empty for the built-in greetings.">
+            {(id) => (
+              <DraftInput
+                type="text"
+                aria-labelledby={id}
+                maxLength={200}
+                value={s.ack_phrase}
+                onCommit={(raw) => form.set({ ack_phrase: raw.trim() })}
+              />
+            )}
+          </Row>
+        )}
         <Row
           title="Wait before replying"
           hint="How long a pause means you’ve finished talking."

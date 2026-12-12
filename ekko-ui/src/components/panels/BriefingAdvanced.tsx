@@ -222,7 +222,7 @@ function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus;
             {phrase("speak_news_intro", "Several news stories", "Starts the line when more than one is read.")}
             {phrase("speak_stocks_single", "One ticker", "Starts the line when there's only one.")}
             {phrase("speak_stocks_intro", "Several tickers", "Starts the line when there are more.")}
-            {phrase("speak_joiner", "Between items", "Said between stories, and between tickers.")}
+            {phrase("speak_joiner", "Between items", "Said between stories.")}
             {phrase("speak_watchlist_followup", "Watchlist follow-up", "Asked after the briefing; “yes” explains why the watchlist moved.", oldWindow)}
           </SettingsSection>
         )}

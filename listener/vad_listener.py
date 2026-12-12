@@ -169,7 +169,7 @@ from listener import control, segment_log
 from listener.decline import is_decline
 from listener.audio_setup import apply_devices, settings_defaults
 from listener.segmenter import HoldToTalk, PreRoll, segment_seconds
-from listener.stt import Transcription, ekko_phrases, load_engine, screen_transcription
+from listener.stt import Transcription, ekko_phrases, load_engine, normalize, screen_transcription
 from listener.text_correct import apply_custom_words
 from listener.prune_captures import DEFAULT_KEEP as DEFAULT_KEEP_CAPTURES
 from listener.prune_captures import prune as prune_captures
@@ -384,6 +384,7 @@ def listen(
     push_to_talk: bool = False,
     push_to_talk_hotkey: str = DEFAULT_PUSH_TO_TALK_HOTKEY,
     ack_style: str = "speech",
+    ack_phrase: str = "",
     stt_engine: str = "auto",
     parakeet_model: str = "tdt-0.6b-v2",
     custom_words: list[str] | None = None,
@@ -474,6 +475,9 @@ def listen(
         if whisper_model.fallback_reason:
             print(f"  {whisper_model.fallback_reason}")
         echo_phrases = ekko_phrases()
+        # Not a one-word greeting: "Yes?" would then swallow every "yes" you say.
+        if len(ack_phrase.split()) > 1:
+            echo_phrases |= {normalize(ack_phrase)}
 
         # Tied to transcription, not its own flag: no transcript means
         # nothing to route.
@@ -806,7 +810,7 @@ def listen(
                         segment_log.write({"event": "activation", "source": "manual"})
                         if ui is not None:
                             ui.set_transcript("")
-                        _ack(ack_style, feedback_voice, mic_gate, vad, audio_q, preroll, ui=ui)
+                        _ack(ack_style, feedback_voice, mic_gate, vad, audio_q, preroll, ui=ui, phrase=ack_phrase)
                         awaiting_command = True
                         awaiting_since = time.monotonic()
                         expecting_reply = False
@@ -965,7 +969,7 @@ def listen(
                                 # EKKO finish a sentence.
                                 if ui is not None:
                                     ui.set_transcript("")
-                                _ack(ack_style, feedback_voice, mic_gate, vad, audio_q, preroll, ui=ui)
+                                _ack(ack_style, feedback_voice, mic_gate, vad, audio_q, preroll, ui=ui, phrase=ack_phrase)
                                 awaiting_command = True
                                 awaiting_since = time.monotonic()
                                 if ui is not None:
@@ -989,7 +993,7 @@ def listen(
                             _log_transcript(transcript_log, None, f"[wake] {wake_word}", None)
                             if ui is not None:
                                 ui.set_transcript("")
-                            _ack(ack_style, feedback_voice, mic_gate, vad, audio_q, preroll, ui=ui)
+                            _ack(ack_style, feedback_voice, mic_gate, vad, audio_q, preroll, ui=ui, phrase=ack_phrase)
                             awaiting_command = True
                             awaiting_since = time.monotonic()
                             if ui is not None:
@@ -1086,6 +1090,14 @@ def listen(
                                     ui.set_transcript(transcription.text)
                                     ui.set_state(VoiceUIState.PROCESSING)
 
+                                # A leftover flag would end the next wait at
+                                # once. Cleared before the handler runs, never
+                                # after: a fast briefing or terminal can write
+                                # its own while the confirmation is still being
+                                # spoken. While a wait is pending (a manual wake
+                                # doesn't cancel it) the flag isn't a leftover.
+                                if pending_briefing_followup_until is None:
+                                    BRIEFING_NARRATION_FLAG_PATH.unlink(missing_ok=True)
                                 outcome_key, outcome_bundle, session_until, grounded_follow_up, matched_domain = _handle_command(
                                     transcription.text,
                                     router,
@@ -1169,9 +1181,9 @@ def listen(
                                         # before narration even
                                         # started). The flag-detection
                                         # block above swaps in the real
-                                        # text once it appears. Clear
-                                        # any stale flag first so this
-                                        # doesn't fire on a leftover.
+                                        # text once it appears. (A stale
+                                        # flag was cleared before the
+                                        # handler ran.)
                                         is_file_op = outcome_bundle.intent == "file_operation"
                                         wait_s = FILE_OP_FOLLOWUP_TIMEOUT_S if is_file_op else BRIEFING_FOLLOWUP_TIMEOUT_S
                                         if ui is not None:
@@ -1182,14 +1194,6 @@ def listen(
                                                 else "Preparing your morning briefing…",
                                                 timeout_s=wait_s,
                                             )
-                                        # Not for file_operation: its terminal can
-                                        # finish (and write the flag) while the
-                                        # confirmation above is still being spoken,
-                                        # and unlinking here would eat that signal.
-                                        # hands_on clears any stale flag itself at
-                                        # start instead.
-                                        if not is_file_op:
-                                            BRIEFING_NARRATION_FLAG_PATH.unlink(missing_ok=True)
                                         pending_briefing_followup_until = time.monotonic() + wait_s
                                         last_briefing_flag_check = 0.0
                                     elif ui is not None:
@@ -1308,7 +1312,7 @@ def _say(
     vad.reset_states()
 
 
-def _ack(style, voice, gate: MicGate, vad, audio_q: queue.Queue, preroll: PreRoll, ui=None) -> None:
+def _ack(style, voice, gate: MicGate, vad, audio_q: queue.Queue, preroll: PreRoll, ui=None, phrase: str = "") -> None:
     """What ekko does once it has heard "Hey ekko" and is ready for the
     request: say hi (default), play a short chime, or nothing. With no
     feedback voice (--no-feedback) it never makes a sound.
@@ -1320,7 +1324,7 @@ def _ack(style, voice, gate: MicGate, vad, audio_q: queue.Queue, preroll: PreRol
         preroll.clear()
         return
     if style == "speech":
-        _say(voice, "generic_ack", gate, vad, audio_q, ui=ui)
+        _say(voice, "generic_ack", gate, vad, audio_q, ui=ui, text_override=phrase.strip() or None)
         return
     # Same gating as _say: mic shut while it plays, then flush and reset.
     gate.close()
@@ -1858,6 +1862,7 @@ if __name__ == "__main__":
         default="speech",
         help="What ekko does after the wake word: speech (say hi), chime (a short sound) or none.",
     )
+    parser.add_argument("--ack-phrase", default="", help="What --ack-style speech says. Empty: one of the built-in lines.")
     parser.add_argument(
         "--stt-engine",
         choices=["auto", "whisper", "parakeet"],
@@ -2134,6 +2139,7 @@ if __name__ == "__main__":
         push_to_talk=args.push_to_talk,
         push_to_talk_hotkey=args.push_to_talk_hotkey,
         ack_style=args.ack_style,
+        ack_phrase=args.ack_phrase,
         stt_engine=args.stt_engine,
         parakeet_model=args.parakeet_model,
         custom_words=args.custom_words,
