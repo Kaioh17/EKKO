@@ -1,5 +1,8 @@
 """Runs the handler named by a validated IntentBundle. Nothing else.
 
+(One exception to "starts a process": play_media is answered by the backend,
+in_process or over its local API, and only falls back to its script.)
+
 This is the only place in EKKO that starts a process, and it is reachable
 only through an IntentBundle, never a string. That's the whole security
 design: by the time control arrives here, the intent came from the closed
@@ -30,11 +33,15 @@ Usage:
 """
 
 import argparse
+import http.client
+import json
 import os
 import subprocess
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Callable
+from urllib.parse import urlsplit
 
 try:
     from . import host, progress
@@ -185,6 +192,53 @@ def build_command(bundle: IntentBundle) -> list[str]:
 SLOW_HANDLERS = {"play_media": 45.0}
 
 
+# Intents the backend answers itself, which saves the ~2 s a script spends starting
+# PowerShell and Python. The backend registers its function in `in_process`; any
+# other process (the voice listener) posts to the route. None from either means
+# "not mine", and the handler script runs as before.
+in_process: dict[str, Callable[[dict], tuple[bool, str] | None]] = {}
+BACKEND_ROUTES = {"play_media": "/api/spotify/command"}
+
+
+def _ask_backend(path: str, text: str, timeout: float) -> tuple[bool, str] | None:
+    """None only when the request surely did nothing (no backend, refused). Once
+    it is sent, a failure is reported instead: running the script too could skip
+    or queue twice."""
+    url, token = os.environ.get("EKKO_BACKEND_URL"), os.environ.get("EKKO_API_TOKEN")
+    if not url or not token:
+        return None
+    address = urlsplit(url)
+    conn = http.client.HTTPConnection(address.hostname, address.port, timeout=timeout)
+    try:
+        try:
+            conn.connect()
+        except OSError:
+            return None
+        conn.request("POST", path, json.dumps({"prompt": text}), {"Content-Type": "application/json", "X-Ekko-Token": token})
+        response = conn.getresponse()
+        if 400 <= response.status < 500:  # rejected before anything ran
+            return None
+        for line in response:
+            event = json.loads(line)
+            if "step" in event and (on_step := progress.sink.get()):
+                on_step(event["step"])
+            if done := event.get("done"):
+                return (done["ok"], done["message"]) if done["handled"] else None
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        print(f"execute: {path}: {type(exc).__name__}: {exc}")
+    finally:
+        conn.close()
+    return False, "That took too long, so I'm not sure it worked."
+
+
+def _without_script(bundle: IntentBundle, timeout: float) -> tuple[bool, str] | None:
+    if bundle.handler in in_process:
+        return in_process[bundle.handler](dict(bundle.slots))
+    if bundle.handler in BACKEND_ROUTES:
+        return _ask_backend(BACKEND_ROUTES[bundle.handler], bundle.slots["request"], timeout)
+    return None
+
+
 def _run(command: list[str], timeout: float, on_step) -> tuple[int, str, str]:
     """subprocess.run, but stdout is read as it arrives. With an `on_step`, the
     handler is asked for progress and its `STEP: {json}` lines (routing/progress.py)
@@ -193,6 +247,7 @@ def _run(command: list[str], timeout: float, on_step) -> tuple[int, str, str]:
     asked for and stdout is returned untouched."""
     proc = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        errors="replace",  # a byte the console codepage lacks killed the reader thread
         env={**os.environ, progress.ENV_FLAG: "1"} if on_step else None,
     )
     out: list[str] = []
@@ -237,7 +292,11 @@ def execute(bundle: IntentBundle, timeout: float = 15.0) -> ExecutionResult:
     # track() closes the step as failed if launching raises, so it can't stay "running".
     with progress.track(f"exec.{bundle.handler}", f"Running {bundle.intent.replace('_', ' ')}") as step:
         try:
-            exit_code, stdout, stderr = _run(command, timeout, progress.sink.get())
+            if (answer := _without_script(bundle, timeout)) is not None:
+                ok, message = answer
+                exit_code, stdout, stderr = EXIT_OK if ok else EXIT_EXPLAINED_FAILURE, f"{message}\n{SPEAK_PREFIX}{message}\n", ""
+            else:
+                exit_code, stdout, stderr = _run(command, timeout, progress.sink.get())
         except subprocess.TimeoutExpired:
             # -1 is not a code any handler returns, so it can't collide with
             # the documented convention; it maps to "error" like any other

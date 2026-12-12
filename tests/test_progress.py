@@ -7,7 +7,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from backend.mcp import spotify_server
+from backend.mcp.custom import spotify_server
 from backend.routers.status import AvatarIn
 from routing import execute, progress
 
@@ -50,15 +50,14 @@ def test_spotify_retries_play_against_the_woken_device(monkeypatch):
     calls: list[dict] = []
     answers = iter([404, 404, 204])  # first try, then one not-ready retry, then ok
 
-    def request(method, url, **kw):
+    def send(method, path, **kw):
         calls.append(kw.get("params") or {})
-        return httpx.Response(next(answers), request=httpx.Request(method, url))
+        return httpx.Response(next(answers))
 
-    monkeypatch.setattr(spotify_server.httpx, "request", request)
-    monkeypatch.setattr(spotify_server, "_wake_device", lambda: "dev1")
-    monkeypatch.setattr(spotify_server, "_h", lambda: {})
+    monkeypatch.setattr(spotify_server, "_send", send)
+    monkeypatch.setattr(spotify_server, "_wake_device", lambda launch=True: "dev1")
     monkeypatch.setattr(spotify_server.time, "sleep", lambda s: None)
-    assert spotify_server._do("PUT", "/me/player/play") == {}
+    assert spotify_server._call("PUT", "/me/player/play", wake="launch") == {}
     assert calls == [{}, {"device_id": "dev1"}, {"device_id": "dev1"}]
 
 
