@@ -1,20 +1,15 @@
 #!/usr/bin/env bash
-# "What's happening today" -- a fast system-health SPEAK: line, then hands
-# off to scripts/daily_briefing.py in a new terminal window for tech news,
-# a stock watchlist, and LLM commentary. Linux counterpart to
-# scripts/windows/daily_briefing.ps1 -- see that file's header for why the
-# split matters: routing/execute.py only waits on THIS script, which does
-# only fast local work before exiting; the slow, genuinely-external part
-# runs entirely off the voice pipeline's critical path, in a process
-# nothing here waits on.
+# "What's happening today" -- says so at once, then starts the briefing.
+# Linux counterpart to scripts/windows/daily_briefing.ps1; see that file's
+# header for why this does nothing else: routing/execute.py waits on THIS
+# script, so every second spent here is silence after the command.
 #
 # EXIT CODES
-#   0 - ran (individual metrics may still be "unavailable")
-#   1 - python/venv not found, or the query failed outright
+#   0 - the briefing was started
+#   1 - python/venv not found
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # scripts/linux
-SCRIPTS_ROOT="$(dirname "$SCRIPT_DIR")"                       # scripts
 . "$SCRIPT_DIR/lib/system_metrics.sh"                         # defines REPO_ROOT, PYTHON_BIN
 
 if [ -z "$PYTHON_BIN" ]; then
@@ -22,12 +17,18 @@ if [ -z "$PYTHON_BIN" ]; then
     exit 1
 fi
 
-JSON_PATH="$(mktemp "${TMPDIR:-/tmp}/ekko_briefing_XXXXXX.json")"
+open_briefing_window
 
-if ! "$PYTHON_BIN" "$SCRIPTS_ROOT/system_metrics.py" --briefing --json-out "$JSON_PATH"; then
-    echo "daily_briefing: python query failed" >&2
-    exit 1
-fi
-
-open_briefing_window "$JSON_PATH"
+# Wording and delivery come from the Briefing settings, mirrored by
+# backend/routers/briefing.py. "sandbox" = on-screen only, no spoken line.
+"$PYTHON_BIN" - "${EKKO_DATA_DIR:-$REPO_ROOT}/backend/briefing_mirror.json" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        mirror = json.load(f)
+except (OSError, ValueError):
+    mirror = {}
+if mirror.get("deliver") != "sandbox":
+    print("SPEAK: " + (mirror.get("speak_handoff") or "Pulling up your briefing now."))
+PY
 exit 0

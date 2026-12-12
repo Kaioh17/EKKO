@@ -8,7 +8,8 @@ this isn't a rewrite of that).
 
 Unlike scripts/check_memory_activity.py (data only, the .ps1 builds the
 SPEAK: line), this file also owns the threshold/summary/report-window-
-payload logic behind --diagnosis/--briefing/--metric below. That's a
+payload logic behind --diagnosis/--metric below, and the daily
+briefing's system section on every OS (briefing_report()). That's a
 deliberate difference from the Windows split: bash has no native JSON
 parser the way PowerShell's ConvertFrom-Json is, so pushing the full
 output contract into Python (already a dependency, already portable)
@@ -16,7 +17,7 @@ avoids either adding `jq` as a new install requirement or reimplementing
 this file's threshold math in bash, untested, on the one OS this project
 has no machine to run it on. scripts/linux/lib/system_metrics.sh stays a
 thin wrapper: call this, print what it printed, hand its --json-out file
-to the same render_report.py / daily_briefing.py windows already use.
+to the same render_report.py Windows already uses.
 
 Every metric degrades to `null` fields with a "detail" note on failure or
 unavailability (no battery, no nvidia-smi, ...) rather than raising -- same
@@ -32,18 +33,13 @@ Modes (mutually exclusive; default with no flag is a bare JSON dump):
     python scripts/system_metrics.py --diagnosis [--json-out PATH]
         Full report: six detail lines, then "SPEAK: <summary>" -- same
         contract as scripts/windows/system_diagnosis.ps1.
-    python scripts/system_metrics.py --briefing [--json-out PATH]
-        Same six metrics, briefing-flavored summary ("... Pulling up
-        today's news and your stocks now.") -- same contract as
-        scripts/windows/daily_briefing.ps1's fast system-status half.
     python scripts/system_metrics.py --metric cpu [--json-out PATH]
         One metric's detail line, then "SPEAK: <summary>" -- same
         contract as scripts/windows/system_metric_query.ps1.
 
 --json-out writes {"summary": ..., "metrics": [{"name", "detail",
 "flagged"}, ...]} to PATH, the same payload shape
-scripts/render_report.py / scripts/daily_briefing.py already read from
-Open-ReportWindow / Open-BriefingWindow on Windows.
+scripts/render_report.py already reads from Open-ReportWindow on Windows.
 """
 
 import argparse
@@ -53,6 +49,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psutil
@@ -60,12 +57,11 @@ import psutil
 # Same hardcoded common-sense defaults as scripts/windows/lib/system_metrics.ps1's
 # $DiskFreePercentLow etc. -- there's no enrollment set for "what counts as
 # low disk space" here either. Adjust here if they turn out wrong in
-# practice; this is the one definition both --diagnosis/--briefing/--metric
+# practice; this is the one definition both --diagnosis/--metric
 # below and the JSON output's "thresholds" key read from.
 def _briefing_mirror() -> dict:
     """The Briefing settings as mirrored by backend/routers/briefing.py
-    (thresholds shared with system diagnosis, which metrics the briefing
-    shows, its spoken wording). {} when absent: the defaults below apply."""
+    (the thresholds, shared with system diagnosis). {} when absent: the defaults below apply."""
     root = Path(os.environ.get("EKKO_DATA_DIR") or Path(__file__).resolve().parent.parent)
     try:
         return json.loads((root / "backend" / "briefing_mirror.json").read_text(encoding="utf-8"))
@@ -174,16 +170,14 @@ def get_network() -> dict:
     return {"connected": connected, "detail": f"Network: {'connected' if connected else 'no connection'}"}
 
 
-def collect() -> dict:
-    return {
-        "cpu": get_cpu(),
-        "ram": get_ram(),
-        "disk": get_disk(),
-        "battery": get_battery(),
-        "gpu": get_gpu(),
-        "network": get_network(),
-        "thresholds": THRESHOLDS,
-    }
+_GETTERS = {"cpu": get_cpu, "ram": get_ram, "disk": get_disk, "battery": get_battery, "gpu": get_gpu, "network": get_network}
+
+
+def collect(keys: tuple[str, ...] = _METRIC_KEYS) -> dict:
+    """The asked-for metrics, read at the same time: as slow as the slowest, not the sum."""
+    with ThreadPoolExecutor(max_workers=len(keys) or 1) as pool:
+        report = dict(zip(keys, pool.map(lambda key: _GETTERS[key](), keys), strict=True))
+    return {**report, "thresholds": THRESHOLDS}
 
 
 def render_table(report: dict) -> None:
@@ -198,7 +192,7 @@ def build_flags(report: dict, keys: tuple[str, ...] = _METRIC_KEYS) -> tuple[lis
     flag red in the report window. GPU has no threshold, same as there.
     """
     t = report["thresholds"]
-    cpu, ram, disk, battery, network = (report[k] for k in ("cpu", "ram", "disk", "battery", "network"))
+    cpu, ram, disk, battery, network = (report.get(k) for k in ("cpu", "ram", "disk", "battery", "network"))
     flagged = dict.fromkeys(_METRIC_KEYS, False)
     flags = []
 
@@ -261,17 +255,21 @@ def print_diagnosis(report: dict, json_out: str | None) -> None:
         write_json_out(json_out, summary, build_metric_rows(report, flagged))
 
 
-def print_briefing(report: dict, json_out: str | None) -> None:
-    render_table(report)
-    shown = tuple(k for k in _METRIC_KEYS if k in MIRROR.get("metrics", _METRIC_KEYS))
-    flags, flagged = build_flags(report, shown)
-    tail = MIRROR.get("speak_handoff", "Pulling up your briefing now.")
-    alert, ok = MIRROR.get("speak_alert", "Heads up,"), MIRROR.get("speak_ok", "System's fine.")
-    summary = (f"{alert} " + "; and ".join(flags) + f". {tail}") if flags else f"{ok} {tail}"
-    if MIRROR.get("deliver") != "sandbox":  # sandbox = on-screen only, nothing spoken
-        print(f"SPEAK: {summary}")
-    if json_out:
-        write_json_out(json_out, summary, build_metric_rows(report, flagged, shown))
+def briefing_report(cfg) -> dict:
+    """The daily briefing's system section: {summary, metrics} for the metrics
+    and limits picked in its settings (BriefingSettings). The summary is spoken,
+    so it only names what is out of range; the numbers are on the card."""
+    keys = tuple(k for k in _METRIC_KEYS if k in cfg.system_metrics)
+    report = collect(keys)
+    report["thresholds"] = {
+        "disk_free_percent_low": cfg.disk_free_low_percent,
+        "battery_percent_low": cfg.battery_low_percent,
+        "cpu_percent_high": cfg.cpu_high_percent,
+        "ram_percent_high": cfg.ram_high_percent,
+    }
+    flags, flagged = build_flags(report, keys)
+    summary = f"{cfg.speak_system_alert} " + "; and ".join(flags) + "." if flags else cfg.speak_system_ok
+    return {"summary": summary, "metrics": build_metric_rows(report, flagged, keys)}
 
 
 def print_metric(report: dict, metric: str, json_out: str | None) -> None:
@@ -318,19 +316,16 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pretty", action="store_true", help="Detail lines only, for manual runs.")
     mode.add_argument("--diagnosis", action="store_true", help="Full report + SPEAK: line (system_diagnosis contract).")
-    mode.add_argument("--briefing", action="store_true", help="Full report + SPEAK: line (daily_briefing contract).")
     mode.add_argument("--metric", choices=_METRIC_KEYS, help="One metric + SPEAK: line (system_metric_query contract).")
     parser.add_argument(
         "--json-out", default=None,
-        help="Write the {summary, metrics} report-window payload here (--diagnosis/--briefing/--metric only).",
+        help="Write the {summary, metrics} report-window payload here (--diagnosis/--metric only).",
     )
     args = parser.parse_args()
 
     report = collect()
     if args.diagnosis:
         print_diagnosis(report, args.json_out)
-    elif args.briefing:
-        print_briefing(report, args.json_out)
     elif args.metric:
         print_metric(report, args.metric, args.json_out)
     elif args.pretty:

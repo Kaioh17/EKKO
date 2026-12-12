@@ -281,11 +281,10 @@ check_memory_activity:
 # that's an example-set fix here, not a sign either intent is redundant.
 #
 # Same dynamic-confirmation exception as system_diagnosis/
-# system_metric_query above: the handler's spoken confirmation is the
-# same fast system-status SPEAK: line system_diagnosis.ps1 produces (this
-# handler reuses that logic verbatim) -- everything about news/stocks/
-# commentary happens later, in a separately launched window, off the
-# voice pipeline's critical path entirely, see
+# system_metric_query above: the handler's spoken confirmation is a
+# SPEAK: line, here just the opening words from the Briefing settings --
+# everything else (health, news, stocks, commentary) happens in a
+# separately launched process, off the voice pipeline's critical path, see
 # scripts/daily_briefing.ps1's header comment.
 daily_briefing:
   # calibrate.py flagged a real collision worth documenting, not fixing

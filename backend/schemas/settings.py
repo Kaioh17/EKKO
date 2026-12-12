@@ -88,6 +88,7 @@ class GeneralSettings(BaseModel):
     push_to_talk_hotkey: str = DEFAULT_PUSH_TO_TALK_HOTKEY  # saved in `keyboard`'s spelling
     # What ekko does after the wake word: say hi, a short chime, or nothing.
     ack_style: Literal["speech", "chime", "none"] = "speech"
+    ack_phrase: str = Field("", max_length=200)  # what "speech" says; "" = the built-in lines
     # Who "play ..." / "queue ..." goes to when the request names no player.
     # auto: Spotify if installed, else Apple Music. An explicit "on apple music" always wins.
     preferred_music_platform: Literal["auto", "spotify", "apple_music"] = "auto"
@@ -164,7 +165,7 @@ class SystemSettings(BaseModel):
     os: Literal["auto", "windows", "linux", "mac"] = "auto"
 
 
-BRIEFING_SECTION_IDS = ("system", "news", "stocks")  # a new briefing feature = a new id here + a builder in scripts/daily_briefing.py
+BRIEFING_SECTION_IDS = ("system", "news", "stocks")  # a new briefing feature = a new id here + a row in scripts/daily_briefing.py SECTIONS
 BRIEFING_METRIC_IDS = ("cpu", "ram", "disk", "battery", "gpu", "network")
 
 # The editable half of each LLM prompt. The JSON reply format is appended in
@@ -262,7 +263,7 @@ class BriefingSettings(BaseModel):
     news_prompt: str = Field(NEWS_PROMPT, min_length=1)  # chat/preview/legacy per-story sentence
     stocks_prompt: str = Field(STOCKS_PROMPT, min_length=1)  # why each ticker moved
 
-    # What gets said. The first three are also used by the PowerShell/Linux handler.
+    # What gets said. speak_handoff is said by the PowerShell/Linux handler, at once.
     speak_system_ok: str = "System's fine."
     speak_system_alert: str = "Heads up,"
     speak_handoff: str = "Pulling up your briefing now."

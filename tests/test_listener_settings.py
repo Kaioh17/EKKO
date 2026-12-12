@@ -34,6 +34,7 @@ def test_settings_defaults_carry_every_audio_setting(client):
             "push_to_talk": True,
             "push_to_talk_hotkey": "Ctrl+Alt+T",
             "ack_style": "chime",
+            "ack_phrase": "Yes, boss?",
         },
     )
     d = audio_setup.settings_defaults()
@@ -48,7 +49,7 @@ def test_settings_defaults_carry_every_audio_setting(client):
     assert d["stt_engine"] == "parakeet" and d["parakeet_model"] == "tdt-0.6b-v3"
     assert d["custom_words"] == ["Ekko", "Zed"] and d["word_correction_threshold"] == 0.3
     assert d["push_to_talk"] is True and d["push_to_talk_hotkey"] == "ctrl+alt+t"  # saved normalized
-    assert d["ack_style"] == "chime"
+    assert d["ack_style"] == "chime" and d["ack_phrase"] == "Yes, boss?"
 
 
 def test_settings_defaults_fall_back_to_code_defaults(client):
@@ -71,13 +72,13 @@ def test_settings_defaults_fall_back_to_code_defaults(client):
     assert d["custom_words"] == list(DEFAULT_CUSTOM_WORDS)
     assert d["word_correction_threshold"] == DEFAULT_WORD_CORRECTION_THRESHOLD
     assert d["push_to_talk"] is False and d["push_to_talk_hotkey"] == "ctrl+alt+space"
-    assert d["ack_style"] == "speech"
+    assert d["ack_style"] == "speech" and d["ack_phrase"] == ""
 
 
 def test_new_general_fields_validate_and_round_trip(client):
     for bad in ({"max_no_speech_prob": 1.5}, {"min_avg_logprob": 0.5}, {"min_command_ms": -1}, {"preroll_ms": -1}, {"preroll_ms": 5000},
                 {"stt_engine": "vosk"}, {"parakeet_model": "tdt-9b"}, {"word_correction_threshold": 2},
-                {"ack_style": "bell"}, {"push_to_talk_hotkey": "w"}, {"push_to_talk_hotkey": "ctrl+alt+w"}):
+                {"ack_style": "bell"}, {"ack_phrase": "a" * 201}, {"push_to_talk_hotkey": "w"}, {"push_to_talk_hotkey": "ctrl+alt+w"}):
         assert client.patch("/api/settings/general", headers=AUTH, json=bad).status_code == 422, bad
     ok = {"max_no_speech_prob": 0.3, "min_avg_logprob": -0.8, "min_command_ms": 200}
     assert client.patch("/api/settings/general", headers=AUTH, json=ok).status_code == 200

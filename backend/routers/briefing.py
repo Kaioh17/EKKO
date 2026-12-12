@@ -19,7 +19,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/briefing", tags=["briefing"])
 
-# Read by scripts/windows/lib/system_metrics.ps1 and scripts/system_metrics.py.
+# Read by scripts/windows/lib/system_metrics.ps1, scripts/system_metrics.py and
+# scripts/linux/daily_briefing.sh: the health limits and the opening line. The
+# briefing itself reads the settings.
 MIRROR_PATH = data("backend", "briefing_mirror.json")
 
 
@@ -37,13 +39,10 @@ def _script():
 def write_mirror() -> None:
     cfg = load("briefing", BriefingSettings)
     mirror = {
-        "metrics": cfg.system_metrics,
         "cpu_high": cfg.cpu_high_percent,
         "ram_high": cfg.ram_high_percent,
         "disk_free_low": cfg.disk_free_low_percent,
         "battery_low": cfg.battery_low_percent,
-        "speak_ok": cfg.speak_system_ok,
-        "speak_alert": cfg.speak_system_alert,
         "speak_handoff": cfg.speak_handoff,
         # plain = screen only, so the handlers stay silent too
         "deliver": "sandbox" if cfg.mode == "plain" else cfg.deliver,

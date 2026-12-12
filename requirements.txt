@@ -30,5 +30,6 @@ httpx
 anthropic
 openai
 mcp  # backend/mcp: Spotify and other MCP tool servers
+psutil  # system metrics (scripts/system_metrics.py)
 keyring  # optional OAuth token store (OS keychain)
-yfinance  # stock prices and ticker search (daily briefing, backend/routers/briefing.py)
+yfinance>=1.8.0  # older ones lost Yahoo's headlines. Stock prices and ticker search (daily briefing, backend/routers/briefing.py)

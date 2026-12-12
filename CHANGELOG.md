@@ -2,6 +2,42 @@
 
 Notable changes to EKKO. Newest first. Dates are local (America/Chicago).
 
+## Unreleased (2026-12-12): choose what ekko says after "Hey ekko"
+
+Audio & Voice has a **Greeting** box under "After Hey ekko" (shown for "Say hi").
+Leave it empty to keep the built-in greetings.
+
+## Unreleased (2026-12-12): the daily briefing starts at once and doesn't pause
+
+### The problem
+
+"Daily briefing" was followed by about 5 seconds of silence, then 6 to 7 more
+between the news and the stocks. Each section was prepared only after the one
+before had been read out, and each one loaded the voice again. One slow model
+call stalled everything. Stock headlines had stopped arriving (an old
+`yfinance`), so every briefing paid for four web searches instead.
+
+### What changed
+
+- **It answers straight away.** The handler says the opening line and starts
+  the briefing; system health moved into the briefing itself.
+- **Everything is prepared at the same time,** and one voice stays loaded for
+  the whole briefing, making the next section while the current one plays. The
+  same briefing now takes about 30 seconds instead of 42.
+- **Slow parts don't hold it up.** If the model is late the plain headline is
+  read, and if a section hasn't arrived the next one goes first.
+- **Cards appear as soon as there's data,** and the reasons are added later.
+- **You can talk about it afterwards.** The headlines with links, the stock
+  moves and their reasons are saved to the day log (not system health). It adds
+  about 400 tokens to each later question that day, and no extra model call.
+- **Stocks are read as one sentence** instead of "Also," before every ticker.
+- **A new topic is one row** in `SECTIONS` (`scripts/daily_briefing.py`).
+- **Fixed:** model calls made at the same time could lose or reset the spend
+  total; the stock timeout setting did nothing; a briefing that finished very
+  quickly could leave EKKO waiting five minutes to ask "anything else?".
+- Timings are in `backend/logs/briefing.log`; `tests/bench_briefing.py`
+  replays a briefing silently.
+
 ## Unreleased (2026-12-11): Spotify answers in well under a second
 
 ### The problem
