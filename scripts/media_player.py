@@ -267,10 +267,9 @@ def parse_request(text: str) -> tuple[str | None, str | None]:
     return player, (None if t in _GENERIC else t)
 
 
-# ---- Spotify: the same agent pipeline as the Connections page's "Try a prompt" ----
-
-AGENT_TIMEOUT_S = 40  # routing/execute.py SLOW_HANDLERS kills play_media at 45 s
-
+# ---- Spotify, when signed in: backend/mcp/custom/spotify_command.py ----
+# The backend usually answers play_media itself (routing/execute.py), so this
+# script runs for Apple Music, signed-out Spotify, or with no backend.
 
 def preferred_platform() -> str | None:
     """general.preferred_music_platform from settings; None = auto (or settings unreadable)."""
@@ -284,45 +283,26 @@ def preferred_platform() -> str | None:
     return None if p == "auto" else p
 
 
-def _spotify_connected() -> bool:
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+def _spotify(text: str) -> Result | None:
+    """None when it isn't Spotify's to handle (or mcp/keyring are missing)."""
     try:
-        from backend.mcp import spotify_auth
+        from backend.mcp.custom import spotify_command
 
-        return spotify_auth.connected()
-    except Exception:  # noqa: BLE001 - mcp/keyring missing = not usable
-        return False
-
-
-def _agent(text: str) -> Result:
-    """Hand the raw utterance to backend/mcp/agent.py, which picks the tool and acts."""
-    import asyncio
-
-    try:
-        from routing.host import load_dotenv
-
-        load_dotenv()  # GEMINI_API_KEY lives in .env
-        from backend.mcp import agent
-
-        out = asyncio.run(asyncio.wait_for(agent.run(text), AGENT_TIMEOUT_S))
-    except Exception as e:  # noqa: BLE001 - no key, network, timeout
-        print(f"media_player: agent: {type(e).__name__}: {e}", file=sys.stderr)
-        return False, "I couldn't reach Spotify's controls. The details are in the log."
-    # A tool error (no device, no Premium) still comes back as a spoken explanation.
-    return not any(c["error"] for c in out["calls"]), out["reply"] or "Done."
+        return spotify_command.run(text)
+    except Exception as e:  # noqa: BLE001 - never let this block the desktop path
+        print(f"media_player: spotify: {type(e).__name__}: {e}", file=sys.stderr)
+        return None
 
 
 def handle(text: str) -> Result:
-    """Spotify + signed in: open the app (no search), then let the agent act on the exact
-    utterance. Otherwise the old desktop path (search only; it has no queue)."""
+    """Spotify + signed in: act on the utterance through the API. Otherwise the
+    desktop path (search only; it has no queue)."""
+    if done := _spotify(text):
+        return done
     player, query = parse_request(text)
-    chosen = pick_player(player or preferred_platform())
-    if chosen == "spotify" and _spotify_connected():
-        launch("spotify")  # a Connect device must exist; if it isn't installed here, Connect may still find another
-        return _agent(text)
     if re.search(r"\bqueue\b", text.lower()):
         return False, "I need Spotify connected to queue songs."
-    return play(chosen, query)
+    return play(pick_player(player or preferred_platform()), query)
 
 
 def _self_check() -> None:

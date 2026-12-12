@@ -119,6 +119,7 @@ export function Row({
   note,
   toggle,
   anchor,
+  off,
   children,
 }: {
   title: string;
@@ -127,16 +128,19 @@ export function Row({
   toggle?: boolean;
   /** Deep-link target: `data-row`, scrolled to and flashed by the Briefing tab. */
   anchor?: string;
+  /** Why this setting does nothing right now: greys the row, locks the control and shows the reason. */
+  off?: string;
   children: (labelId: string) => ReactNode;
 }) {
   const id = useId();
   return (
-    <div className={`srow${toggle ? " srow--toggle" : ""}`} data-row={anchor}>
+    <div className={`srow${toggle ? " srow--toggle" : ""}${off ? " is-off" : ""}`} data-row={anchor}>
       <div className="srow__text">
         <span id={id} className="srow__title">{title}</span>
         {hint && <span className="srow__hint">{hint}</span>}
+        {off && <span className="srow__note">{off}</span>}
       </div>
-      <div className="srow__control">
+      <div className="srow__control" inert={!!off}>
         {children(id)}
         {note && <span className="srow__note">{note}</span>}
       </div>

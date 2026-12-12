@@ -8,7 +8,7 @@ import logging
 import sys
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from backend.config import load
@@ -74,3 +74,20 @@ def preview(body: PreviewIn) -> dict:
     returns its sections plus the tokens the narration used. Takes as long
     as the fetches, so the UI shows a spinner."""
     return _script().preview(body.mode)
+
+
+@router.get("/tickers")
+def search_tickers(q: str = Query(min_length=1, max_length=50)) -> list[dict]:
+    """Symbols matching a company name or ticker, for the watchlist dropdown."""
+    try:
+        import yfinance as yf
+
+        quotes = yf.Search(q, max_results=8, news_count=0, lists_count=0, timeout=8).quotes
+    except Exception as exc:  # noqa: BLE001 -- offline or Yahoo changed: say so, don't 500
+        logger.warning("ticker search failed: %s", exc)
+        raise HTTPException(502, "Ticker search is unavailable right now.") from exc
+    return [
+        {"symbol": x["symbol"], "name": x.get("longname") or x.get("shortname") or "", "exchange": x.get("exchDisp") or "", "type": x.get("typeDisp") or ""}
+        for x in quotes
+        if x.get("symbol")
+    ]

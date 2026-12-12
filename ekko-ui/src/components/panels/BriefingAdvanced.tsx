@@ -1,12 +1,12 @@
 import "./Panels.css";
 import "./BriefingPanel.css";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Cpu, MicVocal, Newspaper, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, ChevronLeft, ChevronRight, Cpu, MicVocal, Newspaper, Sparkles, TrendingUp } from "lucide-react";
 import { getProviders, type BriefingSettings, type ProviderInfo } from "../../api/client";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
 import { DraftInput } from "./SettingsControls";
 import { Row, SettingsPage, SettingsSection, Switch } from "./SettingsKit";
-import { Area, lines, namesToText, Num, textToNames, type AdvTab, type BriefingFocus } from "./BriefingPanel";
+import { Area, lines, Num, type AdvTab, type BriefingFocus } from "./BriefingPanel";
 
 const TABS: { id: AdvTab; label: string; Icon: typeof Cpu }[] = [
   { id: "health", label: "Computer health", Icon: Cpu },
@@ -15,6 +15,76 @@ const TABS: { id: AdvTab; label: string; Icon: typeof Cpu }[] = [
   { id: "narration", label: "AI narration", Icon: Sparkles },
   { id: "wording", label: "Spoken wording", Icon: MicVocal },
 ];
+
+// One line of tabs: scrolls sideways, with an arrow on whichever side has more.
+function TabStrip({ tab, onTab }: { tab: AdvTab; onTab: (tab: AdvTab) => void }) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  const measure = () => {
+    const el = strip.current!;
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+  };
+  useEffect(() => {
+    const watch = new ResizeObserver(measure);
+    watch.observe(strip.current!);
+    return () => watch.disconnect();
+  }, []);
+  // Keep the picked tab clear of the arrows. Scrolls only the strip, so a deep link's row scroll isn't interrupted.
+  useEffect(() => {
+    const el = strip.current!;
+    const on = el.querySelector<HTMLElement>(".is-on")!;
+    const box = el.getBoundingClientRect();
+    const b = on.getBoundingClientRect();
+    const arrow = 32;
+    if (b.left < box.left + arrow) el.scrollLeft -= box.left + arrow - b.left;
+    else if (b.right > box.right - arrow) el.scrollLeft += b.right - box.right + arrow;
+  }, [tab]);
+  const page = (dir: number) => strip.current!.scrollBy({ left: dir * strip.current!.clientWidth * 0.7, behavior: "smooth" });
+
+  return (
+    <div className="bfa__tabs">
+      {more.left && (
+        <button type="button" className="bfa__arrow bfa__arrow--left" aria-label="Scroll tabs left" onClick={() => page(-1)}>
+          <ChevronLeft size={16} />
+        </button>
+      )}
+      <div ref={strip} className="bfa__strip" role="tablist" onScroll={measure}>
+        {TABS.map(({ id, label, Icon }) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "is-on" : ""} onClick={() => onTab(id)}>
+            <Icon size={15} /> {label}
+          </button>
+        ))}
+      </div>
+      {more.right && (
+        <button type="button" className="bfa__arrow bfa__arrow--right" aria-label="Scroll tabs right" onClick={() => page(1)}>
+          <ChevronRight size={16} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+// Ticker on the left, what ekko says on the right. Names saved for tickers since removed are still listed, so they aren't hidden.
+function SpokenNames({ tickers, names, onChange }: { tickers: string[]; names: Record<string, string>; onChange: (names: Record<string, string>) => void }) {
+  const all = [...new Set([...tickers, ...Object.keys(names)])];
+  if (!all.length) return <span className="srow__note">Add tickers on the Briefing page first.</span>;
+  const rename = (ticker: string, raw: string) => {
+    const { [ticker]: _, ...rest } = names;
+    onChange(raw.trim() ? { ...names, [ticker]: raw.trim() } : rest);
+  };
+  return (
+    <div className="bfa__names">
+      {all.map((t) => (
+        <label key={t}>
+          <span>{t}</span>
+          <DraftInput type="text" value={names[t] ?? ""} placeholder="Spoken name" onCommit={(raw) => rename(t, raw)} />
+        </label>
+      ))}
+    </div>
+  );
+}
 
 // Settings > Briefing: the fine print. Everyday choices (what's included, topics, tickers) live on the Briefing page.
 function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus; onBasic: () => void; onModels: () => void }) {
@@ -52,8 +122,9 @@ function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus;
     );
   }
   const on = (id: string) => s.sections.find((x) => x.id === id)?.enabled;
-  const phrase = (key: keyof BriefingSettings, title: string, hint: string) => (
-    <Row title={title} hint={hint}>
+  const oldWindow = s.legacy_window ? "Not used by the old briefing window." : undefined;
+  const phrase = (key: keyof BriefingSettings, title: string, hint: string, off?: string) => (
+    <Row title={title} hint={hint} off={off}>
       {(id) => <DraftInput aria-labelledby={id} type="text" value={String(s[key])} onCommit={(raw) => raw.trim() && form.set({ [key]: raw.trim() } as Partial<BriefingSettings>)} />}
     </Row>
   );
@@ -64,13 +135,7 @@ function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus;
         <button type="button" className="bfa__back" onClick={onBasic}>
           <ArrowLeft size={14} /> <BookOpen size={14} /> Back to your Briefing
         </button>
-        <div className="bfa__tabs" role="tablist">
-          {TABS.map(({ id, label, Icon }) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "is-on" : ""} onClick={() => setTab(id)}>
-              <Icon size={15} /> {label}
-            </button>
-          ))}
-        </div>
+        <TabStrip tab={tab} onTab={setTab} />
 
         {tab === "health" && (
           <SettingsSection title="Computer health limits" hint="Flagged in the health report, and in “system diagnosis”. Which metrics to include is on the Briefing page.">
@@ -106,8 +171,8 @@ function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus;
             <Row title="Search the web for reasons" hint="Reasons use Yahoo's free headlines. Turn on to also search for tickers with none. This spends your search credits (Brave or Tavily)." toggle>
               {(id) => <Switch labelId={id} checked={s.reasons_use_search} onChange={(reasons_use_search) => form.set({ reasons_use_search })} />}
             </Row>
-            <Row title="Spoken names" hint="For symbols that sound odd aloud. One per line, like “GC=F = gold”.">
-              {() => <Area value={namesToText(s.ticker_names)} onCommit={(raw) => form.set({ ticker_names: textToNames(raw) })} placeholder="GC=F = gold" />}
+            <Row title="Spoken names" hint="What ekko says instead of the symbol, for ones that sound odd aloud. Leave blank to read the symbol.">
+              {() => <SpokenNames tickers={s.tickers} names={s.ticker_names} onChange={(ticker_names) => form.set({ ticker_names })} />}
             </Row>
             <Row title="Headlines per ticker" hint="What AI narration bases its take on. 0 skips the lookup.">{() => <Num value={s.stock_headlines} min={0} max={10} onCommit={(n) => form.set({ stock_headlines: n })} />}</Row>
             <Row title="Give up on a ticker after (seconds)">{() => <Num int={false} value={s.stock_timeout_s} min={1} max={60} onCommit={(n) => form.set({ stock_timeout_s: n })} />}</Row>
@@ -126,7 +191,7 @@ function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus;
                 </select>
               )}
             </Row>
-            <Row title="Narration length" hint="How long the spoken briefing runs: short is about 60 words, regular about 150, long about 300.">
+            <Row title="Narration length" off={oldWindow} hint="How long the spoken briefing runs: short is about 60 words, regular about 150, long about 300.">
               {(id) => (
                 <select className="panel__input" aria-labelledby={id} value={s.narration_length} onChange={(e) => form.set({ narration_length: e.target.value as typeof s.narration_length })}>
                   <option value="short">Short</option>
@@ -136,7 +201,7 @@ function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus;
               )}
             </Row>
             <Row title="Give up after (seconds)">{() => <Num int={false} value={s.llm_timeout_s} min={1} max={120} onCommit={(n) => form.set({ llm_timeout_s: n })} />}</Row>
-            <Row title="Briefing narrator" hint="Who ekko is when it reads your briefing aloud. Length, data and reply format are handled for you.">
+            <Row title="Briefing narrator" off={oldWindow} hint="Who ekko is when it reads your briefing aloud. Length, data and reply format are handled for you.">
               {() => <Area rows={8} value={s.briefing_system_prompt} onCommit={(raw) => raw.trim() && form.set({ briefing_system_prompt: raw.trim() })} />}
             </Row>
             <Row title="News instructions" hint="Chat and the preview: how each story is put in one line.">
@@ -158,7 +223,7 @@ function BriefingAdvanced({ focus, onBasic, onModels }: { focus?: BriefingFocus;
             {phrase("speak_stocks_single", "One ticker", "Starts the line when there's only one.")}
             {phrase("speak_stocks_intro", "Several tickers", "Starts the line when there are more.")}
             {phrase("speak_joiner", "Between items", "Said between stories, and between tickers.")}
-            {phrase("speak_watchlist_followup", "Watchlist follow-up", "Asked after the briefing; “yes” explains why the watchlist moved.")}
+            {phrase("speak_watchlist_followup", "Watchlist follow-up", "Asked after the briefing; “yes” explains why the watchlist moved.", oldWindow)}
           </SettingsSection>
         )}
       </div>

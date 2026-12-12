@@ -2,6 +2,34 @@
 
 Notable changes to EKKO. Newest first. Dates are local (America/Chicago).
 
+## Unreleased (2026-12-11): Spotify answers in well under a second
+
+### The problem
+
+A Spotify command took about 14 seconds (median of 27 live commands), and
+only 1 of 13 pause, skip and resume commands worked. Every command started
+PowerShell, then Python, then a new MCP server process, then asked the model
+twice. Short phrases such as "pause" or "play drake" did not reach Spotify at
+all without a general model call first. Spotify's "you can't do that right
+now" answer was reported as "needs Premium".
+
+### What changed
+
+- **Plain commands skip the model.** Pause, resume, skip, previous, volume
+  (when Spotify is named), shuffle, repeat, seek, "what's playing", devices,
+  and "play" or "queue" followed by a name go straight to Spotify.
+- **No new processes.** The backend answers `play_media` itself; the voice
+  listener asks it over the local API. The handler script remains for Apple
+  Music, signed-out Spotify and a stopped backend.
+- **Other requests take one model call** ("play something like Drake").
+  Compound requests and questions still take more.
+- **Better "play X".** Spotify's best match picks the song, artist or album.
+- **New:** repeat, seek, "play on my laptop".
+- **Errors say what happened.** The Premium message appears only for Premium,
+  pausing a paused player says so, and an expired sign-in (Spotify ends it
+  after 180 days) asks you to reconnect. Pause no longer wakes a device.
+- Spotify's files moved to `backend/mcp/custom/`.
+
 ## Unreleased (2026-11-16): "nothing else, bro" now ends the turn
 
 ### The problem

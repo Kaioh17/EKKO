@@ -1,10 +1,18 @@
 """Spotify connection for the Connections page: status, sign-in, where the
-token is stored, and a prompt box to test the MCP agent (backend/mcp/)."""
+token is stored, a prompt box to test the MCP agent, and the command route
+behind the play_media intent (backend/mcp/custom/)."""
+
+import json
+import queue
+import threading
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from backend.mcp import agent, spotify_auth
+from backend.mcp import agent
+from backend.mcp.custom import spotify_auth, spotify_command, spotify_server
+from routing import execute, progress
 
 router = APIRouter(prefix="/api/spotify", tags=["spotify"])
 
@@ -52,11 +60,44 @@ def disconnect() -> None:
     spotify_auth.clear_token()
 
 
+# In this process play_media is a function call, not a script (routing/execute.py).
+execute.in_process["play_media"] = lambda slots: spotify_command.run(slots["request"])
+warm = spotify_server.warm
+
+
+@router.post("/command")
+def command(body: PromptIn) -> StreamingResponse:
+    """A music request from another ekko process (the voice listener), as NDJSON:
+    {"step": <routing/progress.py event>} lines, then {"done": {handled, ok, message}}.
+    handled false means the caller should run its own desktop-app script."""
+    events: queue.Queue = queue.Queue()
+
+    def work() -> None:
+        progress.sink.set(lambda step: events.put({"step": step}))
+        done = {"handled": True, "ok": False, "message": "Something went wrong with Spotify."}
+        try:
+            result = spotify_command.run(body.prompt)
+            done = {"handled": False} if result is None else {"handled": True, "ok": result[0], "message": result[1]}
+        finally:
+            events.put({"done": done})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while True:
+            event = events.get()
+            yield json.dumps(event) + "\n"
+            if "done" in event:
+                return
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
 @router.post("/prompt")
-async def prompt(body: PromptIn) -> dict:
+def prompt(body: PromptIn) -> dict:
     if not spotify_auth.connected():
         raise HTTPException(400, "Spotify is not connected")
     try:
-        return await agent.run(body.prompt)
+        return agent.run(body.prompt, multi=True)
     except Exception as exc:
         raise HTTPException(502, f"{type(exc).__name__}: {exc}") from exc

@@ -1,12 +1,14 @@
 import "./Avatar.css"; // shared keyframes and the transparent-window rule
 import "./Sandbox.css";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { getCurrentWindow, LogicalSize, PhysicalPosition, primaryMonitor } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { answerApproval } from "../api/client";
 import { subscribe } from "../api/socket";
 import { safeUrl } from "../api/safeUrl";
 import { useCountdown } from "./useCountdown";
+import { useAppTheme } from "./useAppTheme";
+import { AVATAR_W, MARGIN, TASKBAR } from "./Avatar";
 
 // Where every on-screen report lands (system checks, battery, daily briefing).
 // Replaces the old terminal windows: the report scripts push their data to
@@ -30,9 +32,13 @@ interface Session {
 
 const CLOSE_AFTER_S = 60; // idle time before the sandbox closes itself
 const DEFAULT_READ = 2; // news stories shown before "Show more"
-const MARGIN = 20;
-const TASKBAR = 48;
-const AVATAR_ROOM = 100;
+const CHROME = 30; // .sb-frame padding (28) + .sb border (2)
+const MIN_H = 120;
+const MAX_H = 640; // past this the popup scrolls
+
+// Height the card wants: every part at full size, the scrolling body counted by its content.
+const naturalHeight = (card: HTMLElement) =>
+  [...card.children].reduce((h, c) => h + ((c.classList.contains("sb__body") ? c.firstElementChild : c) as HTMLElement).offsetHeight, CHROME);
 const strip = (s: string) => s.replace(/\[\/?[a-z ]+\]/g, "");
 
 function Health({ payload }: { payload: Block["payload"] }) {
@@ -85,7 +91,7 @@ function Stocks({ payload }: { payload: Block["payload"] }) {
         <div className="sb__stock" key={i}>
           <b>{strip(s.label)}</b>
           <span>{s.price == null ? "unavailable" : `$${s.price.toFixed(2)}`}</span>
-          <span>{s.change_pct == null ? "" : `${s.change_pct >= 0 ? "▲" : "▼"} ${Math.abs(s.change_pct).toFixed(1)}%`}</span>
+          <span className={s.change_pct == null ? "" : s.change_pct >= 0 ? "is-up" : "is-down"}>{s.change_pct == null ? "" : `${s.change_pct >= 0 ? "▲" : "▼"} ${Math.abs(s.change_pct).toFixed(1)}%`}</span>
           {(s.take || s.error) && <small>{s.take || s.error}</small>}
         </div>
       ))}
@@ -102,6 +108,7 @@ const LABEL: Record<string, string> = { metrics: "Computer health", news: "Tech 
 const BODY: Record<string, (p: { payload: Block["payload"] }) => React.ReactElement> = { metrics: Health, news: News, stocks: Stocks, run: Run };
 
 export default function Sandbox() {
+  useAppTheme();
   const [session, setSession] = useState<Session | null>(null);
   const [wide, setWide] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
@@ -147,36 +154,58 @@ export default function Sandbox() {
   }, [open, writing, hover, session, approval]);
   const left = useCountdown(until);
 
+  // The window is as tall as its content, up to MAX_H or the screen; past that the body scrolls.
+  const card = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = card.current;
+    if (!el) return;
+    const measure = () => setHeight(naturalHeight(el));
+    measure();
+    const watch = new ResizeObserver(measure); // "Show more", wide/narrow reflow
+    const content = el.querySelector(".sb__content");
+    if (content) watch.observe(content);
+    return () => watch.disconnect();
+  });
+
+  // One window change at a time: briefing cards arrive faster than the calls finish.
+  const queue = useRef(Promise.resolve());
   useEffect(() => {
     const win = getCurrentWindow();
-    if (!open) {
-      shown.current = false;
-      return void win.hide();
-    }
-    const w = wide ? 740 : 460, h = 600;
-    void (async () => {
+    queue.current = queue.current.then(async () => {
+      if (!open) {
+        shown.current = false;
+        return win.hide();
+      }
+      if (!height) return;
+      const mon = await primaryMonitor();
+      const f = mon?.scaleFactor ?? (await win.scaleFactor());
+      // Beside the voice box, never above it, so it can't be covered however tall either gets.
+      const reserved = AVATAR_W + MARGIN;
+      const w = Math.min(wide ? 740 : 460, mon ? mon.size.width / f - reserved - MARGIN : Infinity);
+      const h = Math.max(MIN_H, Math.min(height, MAX_H, mon ? mon.size.height / f - TASKBAR - 2 * MARGIN : height));
+      // Resizing keeps the bottom-right corner put (it may have been dragged); first show parks it.
+      let corner: { x: number; y: number } | null = null;
       if (shown.current) {
-        // Expanding/shrinking: keep the bottom-right corner where it is.
         const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
-        const f = await win.scaleFactor();
-        await win.setSize(new LogicalSize(w, h));
-        await win.setPosition(new PhysicalPosition(pos.x + size.width - Math.round(w * f), pos.y + size.height - Math.round(h * f)));
-        return;
+        corner = { x: pos.x + size.width, y: pos.y + size.height };
+      } else if (mon) {
+        corner = {
+          x: mon.position.x + mon.size.width - Math.round(reserved * f),
+          y: mon.position.y + mon.size.height - Math.round((MARGIN + TASKBAR) * f),
+        };
       }
       await win.setSize(new LogicalSize(w, h));
-      const mon = await primaryMonitor();
-      if (mon) {
-        const f = mon.scaleFactor;
-        await win.setPosition(new PhysicalPosition(
-          mon.position.x + mon.size.width - Math.round((w + MARGIN) * f),
-          mon.position.y + mon.size.height - Math.round((h + MARGIN + TASKBAR + AVATAR_ROOM) * f),
-        ));
+      if (corner) {
+        const top = mon?.position.y ?? -Infinity;
+        await win.setPosition(new PhysicalPosition(corner.x - Math.round(w * f), Math.max(top, corner.y - Math.round(h * f))));
       }
+      if (shown.current) return;
       await win.show();
       await win.setAlwaysOnTop(true);
       shown.current = true;
-    })();
-  }, [open, wide]);
+    }).catch((e) => console.error("[sandbox] window update failed", e));
+  }, [open, wide, height]);
 
   function drag(e: MouseEvent) {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -193,12 +222,12 @@ export default function Sandbox() {
   if (approval) {
     return (
       <div className="sb-frame">
-        <div className="sb sb--ask">
+        <div className="sb sb--ask" ref={card}>
           <div className="sb__head" onMouseDown={drag}>
             <div className="sb__titles"><span className="sb__title">{approval.title}</span></div>
           </div>
           <div className="sb__body">
-            {approval.lines.map((l, i) => <div className="sb__note sb__mono" key={i}>{l}</div>)}
+            <div>{approval.lines.map((l, i) => <div className="sb__note sb__mono" key={i}>{l}</div>)}</div>
           </div>
           <div className="sb__actions">
             <button type="button" className="sb__more" onClick={() => answer(true)}>Approve</button>
@@ -215,16 +244,18 @@ export default function Sandbox() {
 
   return (
     <div className={`sb-frame`}>
-      <div className={`sb${wide ? " sb--wide" : ""}`} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <div ref={card} className={`sb${wide ? " sb--wide" : ""}`} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
         <div className="sb__head" onMouseDown={drag}>
           <div className="sb__titles">
             <span className="sb__title">{session.title}</span>
-            <span className="sb__status"><i style={{ background: writing ? "#10C172" : "#C9CDC4" }} />{status}</span>
+            <span className={`sb__status${writing ? " is-writing" : ""}`}><i />{status}</span>
           </div>
           <button type="button" className="sb__icon" title={wide ? "Make narrow" : "Make wide"} onClick={() => setWide(!wide)}>{wide ? "⇲" : "⤢"}</button>
           <button type="button" className="sb__icon" title="Close" onClick={() => setSession(null)}>✕</button>
         </div>
+        {writing && <div className="sb__progress" style={{ width: `${(blocks.length / expected) * 100}%` }} />}
         <div className="sb__body">
+          <div className="sb__content">
           {blocks.map((b) => {
             const Body = BODY[b.kind];
             return (
@@ -234,6 +265,7 @@ export default function Sandbox() {
               </div>
             );
           })}
+          </div>
         </div>
         {/* grayed out: follow-up questions about a report have no backend yet */}
         <div className="sb__foot"><input disabled placeholder="Ask about this…" /></div>

@@ -8,6 +8,7 @@ Client ID + that choice live in DATA_DIR/backend/spotify.json (not secret).
 """
 
 import base64
+import functools
 import hashlib
 import json
 import secrets
@@ -29,6 +30,23 @@ STORES = ("file", "keyring")
 _CONFIG = data("backend", "spotify.json")
 _TOKEN_FILE = data("backend", "spotify_token.json")
 _KEYRING = ("ekko", "spotify")
+EXPIRED = "Spotify sign-in expired. Reconnect it on the Connections page."
+_lock = threading.Lock()  # a refresh can replace the refresh token, so only one at a time
+_cached: dict | None = None  # the token in use; reading the OS keyring every call is slow
+
+
+@functools.cache
+def http() -> httpx.Client:
+    """One client for the whole process: building one costs ~0.5 s, and reusing
+    its connection saves the TLS handshake. Built on first use, so importing
+    this module stays cheap for processes that only ask connected()."""
+    return httpx.Client(timeout=httpx.Timeout(10, connect=5), limits=httpx.Limits(keepalive_expiry=120))
+
+
+def forget() -> None:
+    """Drop the in-memory token; the next call reads the store again."""
+    global _cached
+    _cached = None
 
 
 def _write_private(path, text: str) -> None:
@@ -52,6 +70,7 @@ def set_config(client_id: str | None = None, store: str | None = None) -> dict:
     cfg, tok = config(), load_token()
     if client_id is not None:
         cfg["client_id"] = client_id.strip()
+        forget()
     if store is not None:
         if store not in STORES:
             raise ValueError(f"store must be one of {STORES}")
@@ -76,6 +95,7 @@ def load_token() -> dict | None:
 
 
 def save_token(tok: dict) -> None:
+    forget()
     if config()["store"] == "keyring":
         import keyring
         keyring.set_password(*_KEYRING, json.dumps(tok))
@@ -84,6 +104,7 @@ def save_token(tok: dict) -> None:
 
 
 def clear_token() -> None:
+    forget()
     _TOKEN_FILE.unlink(missing_ok=True)
     try:
         import keyring
@@ -93,22 +114,45 @@ def clear_token() -> None:
 
 
 def _token_request(**form) -> dict:
-    r = httpx.post(TOKEN_URL, data={"client_id": config()["client_id"], **form}, timeout=15)
+    r = http().post(TOKEN_URL, data={"client_id": config()["client_id"], **form})
     r.raise_for_status()
     body = r.json()
     return {"access_token": body["access_token"], "expires_at": time.time() + body["expires_in"] - 30,
             "refresh_token": body.get("refresh_token", form.get("refresh_token"))}
 
 
-def access_token() -> str:
-    """A valid access token, refreshed (and re-saved) when stale."""
-    tok = load_token()
-    if not tok:
-        raise RuntimeError("Spotify is not connected")
-    if tok["expires_at"] < time.time():
-        tok = _token_request(grant_type="refresh_token", refresh_token=tok["refresh_token"])
-        save_token(tok)
-    return tok["access_token"]
+def _refresh(tok: dict) -> dict:
+    """A new token for `tok`. Refresh tokens die 180 days after sign-in; then
+    the stored one is dropped so the UI stops saying "connected"."""
+    try:
+        new = _token_request(grant_type="refresh_token", refresh_token=tok["refresh_token"])
+    except httpx.HTTPStatusError as exc:
+        if "invalid_grant" not in exc.response.text:
+            raise
+        latest = load_token()  # another process may have rotated it first
+        if latest and latest["refresh_token"] != tok["refresh_token"]:
+            return latest
+        clear_token()
+        raise RuntimeError(EXPIRED) from exc
+    save_token(new)
+    return new
+
+
+def access_token(rejected: str = "") -> str:
+    """A valid access token, refreshed (and re-saved) when stale. Pass the token
+    Spotify just refused as `rejected` to force a new one."""
+    global _cached
+    tok = _cached
+    if tok and tok["expires_at"] > time.time() and tok["access_token"] != rejected:
+        return tok["access_token"]
+    with _lock:
+        tok = load_token()  # re-read: another thread or process may have refreshed it
+        if not tok:
+            raise RuntimeError("Spotify is not connected")
+        if tok["expires_at"] < time.time() or tok["access_token"] == rejected:
+            tok = _refresh(tok)
+        _cached = tok
+        return tok["access_token"]
 
 
 def connected() -> bool:

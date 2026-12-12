@@ -324,6 +324,7 @@ export interface GeneralSettings {
   push_to_talk_hotkey: string; // in the keyboard package's spelling: "ctrl+alt+space"
   ack_style: "speech" | "chime" | "none";
   preferred_music_platform: "auto" | "spotify" | "apple_music";
+  ip_version: "auto" | "ipv4";
   stt_engine: "auto" | "whisper" | "parakeet";
   parakeet_model: string; // an id from getSttModels()
   custom_words: string[];
@@ -545,6 +546,17 @@ export const setAutostart = (enabled: boolean) =>
     body: JSON.stringify({ enabled }),
   });
 
+export interface NetworkStatus {
+  checked: boolean;
+  ipv6_broken?: boolean;
+  v6_s?: number | null;
+  v4_s?: number | null;
+  ip_version: "auto" | "ipv4";
+  forcing_ipv4: boolean;
+}
+export const getNetwork = () => request<NetworkStatus>("/api/network");
+export const recheckNetwork = () => request<NetworkStatus>("/api/network/check", { method: "POST" });
+
 export interface SpotifyStatus {
   connected: boolean;
   client_id: string;
@@ -624,6 +636,9 @@ export interface BriefingPreview {
   usage: BriefingUsage | null;
   sections: { id: BriefingSectionId; kind: string; title: string; payload: Record<string, unknown>; spoken: string | null }[];
 }
+
+export interface TickerMatch { symbol: string; name: string; exchange: string; type: string }
+export const searchTickers = (q: string) => request<TickerMatch[]>(`/api/briefing/tickers?q=${encodeURIComponent(q)}`);
 
 // Runs the briefing now with the saved settings (no speech, tabs or system health).
 export const previewBriefing = (mode?: "plain" | "llm") =>

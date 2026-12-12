@@ -26,7 +26,11 @@ export const ICONS = {
 export type Section = keyof typeof ICONS;
 
 export const LABELS: Partial<Record<Section, string>> = { Audio: "Audio & Voice" };
-export const SETTINGS_TABS: Section[] = ["General", "Audio", "Models", "Search", "Briefing", "Chat", "Routing", "Hotkeys"];
+export const SETTINGS_GROUPS: { title: string; items: Section[] }[] = [
+  { title: "App", items: ["General", "Chat"] },
+  { title: "Voice & input", items: ["Audio", "Hotkeys"] },
+  { title: "Assistant", items: ["Models", "Search", "Briefing", "Routing"] },
+];
 const GROUPS: { title?: string; items: Section[] }[] = [
   { title: "Activity", items: ["Home", "Usage", "Chat", "Briefing", "Memory", "Connections"] },
   { items: ["Help"] },

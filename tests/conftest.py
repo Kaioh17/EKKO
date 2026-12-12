@@ -41,6 +41,20 @@ def reset_db():
     (DATA_DIR / "backend" / "ekko.db").unlink(missing_ok=True)  # still locked: raise
 
 
+@pytest.fixture(autouse=True)
+def _no_os_keyring(monkeypatch):
+    """EKKO_DATA_DIR doesn't cover the OS keychain: without this, a test that
+    disconnects Spotify deletes the developer's real sign-in."""
+    try:
+        import keyring
+    except ImportError:
+        return
+    vault: dict = {}
+    monkeypatch.setattr(keyring, "set_password", lambda s, u, p: vault.__setitem__((s, u), p))
+    monkeypatch.setattr(keyring, "get_password", lambda s, u: vault.get((s, u)))
+    monkeypatch.setattr(keyring, "delete_password", lambda s, u: vault.pop((s, u), None))
+
+
 @pytest.fixture
 def client():
     from fastapi.testclient import TestClient

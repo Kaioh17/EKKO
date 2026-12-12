@@ -91,6 +91,9 @@ class GeneralSettings(BaseModel):
     # Who "play ..." / "queue ..." goes to when the request names no player.
     # auto: Spotify if installed, else Apple Music. An explicit "on apple music" always wins.
     preferred_music_platform: Literal["auto", "spotify", "apple_music"] = "auto"
+    # auto: skip IPv6 only when a check finds it broken (it can add 15 s to every request).
+    # ipv4: always skip it. Only ekko's own connections change (backend/netcheck.py).
+    ip_version: Literal["auto", "ipv4"] = "auto"
     no_save: bool = False
     no_verify: bool = False
     no_transcribe: bool = False

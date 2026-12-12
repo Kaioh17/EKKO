@@ -18,6 +18,7 @@ import { safeUrl } from "../../api/safeUrl";
 import { useReportsSocket, type Report } from "../../hooks/useReportsSocket";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
 import { DraftInput, ToggleSwitch } from "./SettingsControls";
+import { TickerSearch } from "./TickerSearch";
 
 // ---------------------------------------------------------------- report cards
 // Shared by the live "Latest reports" below and by the Preview result.
@@ -156,15 +157,6 @@ function ReportCard({ report }: { report: Report }) {
 
 export const split = (raw: string) => [...new Set(raw.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
 export const lines = (raw: string) => [...new Set(raw.split("\n").map((s) => s.trim()).filter(Boolean))];
-export const namesToText = (names: Record<string, string>) =>
-  Object.entries(names).map(([k, v]) => `${k} = ${v}`).join("\n");
-export const textToNames = (raw: string) =>
-  Object.fromEntries(
-    lines(raw)
-      .map((l) => l.split("=").map((p) => p.trim()))
-      .filter(([k, v]) => k && v),
-  );
-
 export function Num({ value, min, max, int = true, onCommit }: { value: number; min: number; max: number; int?: boolean; onCommit: (n: number) => void }) {
   return (
     <DraftInput
@@ -241,13 +233,12 @@ function Chip({ on, Icon, onClick, children }: { on: boolean; Icon: LucideIcon; 
 }
 
 // Tags with a ✕. "+ Add" turns into an underlined box; Enter or a comma turns the text into a tag.
-function TagInput({ tags, onChange, noun, upper = false, children }: { tags: string[]; onChange: (t: string[]) => void; noun: string; upper?: boolean; children?: ReactNode }) {
+function TagInput({ tags, onChange, noun, children }: { tags: string[]; onChange: (t: string[]) => void; noun: string; children?: ReactNode }) {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
   const add = (raw: string[]) => {
     const next = [...tags];
-    for (const r of raw.map((x) => x.trim()).filter(Boolean)) {
-      const v = upper ? r.toUpperCase() : r;
+    for (const v of raw.map((x) => x.trim()).filter(Boolean)) {
       if (!next.includes(v)) next.push(v);
     }
     if (next.length !== tags.length) onChange(next);
@@ -433,7 +424,7 @@ function BriefingPanel({ onAdvanced }: { onAdvanced: OpenAdvanced }) {
           </TagInput>
         );
       case "stocks":
-        return <TagInput tags={s.tickers} noun="ticker" upper onChange={(tickers) => form.set({ tickers })} />;
+        return <TickerSearch tickers={s.tickers} onChange={(tickers) => form.set({ tickers })} />;
     }
   };
 
@@ -476,13 +467,14 @@ function BriefingPanel({ onAdvanced }: { onAdvanced: OpenAdvanced }) {
               {s.mode === "llm" && (
                 <div className="bf__group">
                   <span className="bf__label">How long it runs</span>
-                  <div className="bf-chips">
+                  <div className={`bf-chips${s.legacy_window ? " is-off" : ""}`} inert={s.legacy_window}>
                     {(["short", "regular", "long"] as const).map((len) => (
                       <Chip key={len} Icon={FileText} on={s.narration_length === len} onClick={() => form.set({ narration_length: len })}>
                         {len[0].toUpperCase() + len.slice(1)}
                       </Chip>
                     ))}
                   </div>
+                  {s.legacy_window && <p className="srow__note">Not used by the old briefing window.</p>}
                 </div>
               )}
               <div className="bf__group">

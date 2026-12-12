@@ -31,6 +31,7 @@ import datetime
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from sentence_transformers import SentenceTransformer
@@ -65,6 +66,24 @@ except ImportError:
     from slots import extract
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
+sys.path.append(str(_PACKAGE_DIR.parent))  # `python routing/route.py` needs the repo root for backend/
+
+# "is spotify down", "how do i cancel my spotify subscription": about the app, not a request to it.
+_QUESTION = re.compile(r"(?:how|why|is|does|do|did|when|who|should|are|am)\b")
+
+
+def _music(config: IntentConfig, transcript: str) -> IntentSpec | None:
+    """play_media, when the phrase parses as a music command (backend/mcp/custom/
+    spotify_parse.py). Exact patterns, so as certain as a trigger phrase; checked
+    first because "pause" or "play drake" are far too short for similarity."""
+    intent = config.get("play_media")
+    if intent is None:
+        return None
+    try:
+        from backend.mcp.custom import spotify_command
+    except ImportError:  # mcp not installed: route as before
+        return None
+    return intent if spotify_command.claims(transcript) else None
 # PRIVACY: this file accumulates the text of everything spoken at EKKO
 # after a verified wake word, matched or not. That's deliberate, it's what
 # makes threshold calibration and the Tier 2 classifier upgrade possible
@@ -141,7 +160,11 @@ def route(
     if not transcript or not transcript.strip():
         return IntentBundle.empty_transcript(transcript or "", source=source)
 
-    triggered = _trigger_match(config, transcript)
+    music = _music(config, transcript)
+    triggered = music or _trigger_match(config, transcript)
+    about_the_app = music is None and triggered is not None and triggered.key == "play_media" and _QUESTION.match(normalise(transcript))
+    if about_the_app:  # not a request: let the general fallback answer it
+        return IntentBundle.no_match(transcript, 0.0, "(a question that names a music app)", source=source)
     if triggered is not None:
         # A trigger phrase is as certain as routing gets, see
         # _trigger_match's docstring, so this skips match()/threshold

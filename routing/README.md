@@ -43,6 +43,17 @@ Unlike a `free_text` trigger, a `transcript` slot's trigger is not
 stripped, since the slot is the whole utterance either way -- so it costs
 nothing to declare one.
 
+**The second exception: music commands.** Before the trigger check, `route.py`
+asks `backend/mcp/custom/spotify_parse.py` whether the whole phrase is a music
+command ("pause", "skip this song", "play drake"). Those phrases are too short
+for similarity to work. Play and queue always go to `play_media`; pause, skip
+and the like only when Spotify is signed in and is the player in use. A question
+that merely names the app ("is spotify down") is left for the general fallback.
+
+`play_media` is also the one handler that usually runs without its script:
+`execute.py` calls the backend instead, and falls back to the script when
+Spotify isn't involved or no backend is running.
+
 ## Usage
 
 Run from the repo root (or anywhere, paths resolve relative to the files

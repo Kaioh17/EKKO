@@ -22,6 +22,7 @@ from routing.config import IntentConfig  # noqa: E402
 
 
 BASE_CONTRACT_PATH = _PROJECT_ROOT / "llm_fallback" / "BASE_CONTRACT.md"
+CAPABILITIES_PATH = _PROJECT_ROOT / "llm_fallback" / "CAPABILITIES.md"
 
 
 def _delta_path(provider: str) -> Path:
@@ -35,6 +36,7 @@ def base_system_instruction(provider: str) -> str:
     told something), not a second copy of the whole contract.
     """
     contract = BASE_CONTRACT_PATH.read_text(encoding="utf-8").strip()
+    contract = f"{contract}\n\n{CAPABILITIES_PATH.read_text(encoding='utf-8').strip()}"
     delta_path = _delta_path(provider)
     if delta_path.is_file():
         delta = delta_path.read_text(encoding="utf-8").strip()
